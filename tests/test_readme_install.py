@@ -13,11 +13,18 @@ shows. Checked statically via AST so the guard needs no runtime deps.
 Extended for issue #82: the documented contributor testing recipe (SDK pin,
 pytest command) must match CI, and the documented Python floor must be covered
 by the CI matrix.
+
+Extended for issue #138: the Project Layout contract is now checked in both
+directions — every listed entry must exist AND every tracked depth-1 repo entry
+must be listed, so an omitted root entry (e.g. LICENSE) fails CI.
 """
 import ast
 import re
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -36,7 +43,8 @@ def test_install_instructions_match_repo():
     assert (ROOT / "requirements.txt").exists()
 
 
-def test_project_layout_root_entries_exist():
+def _project_layout_root_entries() -> list[str]:
+    """Depth-1 entries listed in the README's Project Layout tree."""
     block = README.split("## Project Layout", 1)[1].split("```")[1]
     entries = []
     for line in block.splitlines():
@@ -45,11 +53,43 @@ def test_project_layout_root_entries_exist():
             name = line[4:].split("#", 1)[0].strip().rstrip("/")
             if name and name != "…":
                 entries.append(name)
+    return entries
+
+
+def _tracked_root_entries() -> set[str]:
+    """Depth-1 entries tracked in git at the repo root."""
+    try:
+        result = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        pytest.skip("git is unavailable; cannot enumerate tracked root entries")
+    if result.returncode != 0:
+        pytest.skip(f"git ls-files failed: {result.stderr.strip()}")
+    return {path.split("/", 1)[0] for path in result.stdout.split("\0") if path}
+
+
+def test_project_layout_root_entries_exist():
+    entries = _project_layout_root_entries()
     assert entries, "expected root-level entries in the Project Layout tree"
     for name in entries:
         assert (ROOT / name).exists(), (
             f"README Project Layout lists '{name}' but it does not exist in the repo root"
         )
+
+
+def test_project_layout_lists_all_tracked_root_entries():
+    """#138: the reverse direction — every tracked root entry is in the tree."""
+    entries = set(_project_layout_root_entries())
+    tracked = _tracked_root_entries()
+    missing = sorted(tracked - entries)
+    assert not missing, (
+        f"repo root has tracked entries missing from README Project Layout: {missing}"
+    )
 
 
 def test_documented_test_recipe_matches_ci():
