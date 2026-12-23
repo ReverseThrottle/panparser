@@ -181,3 +181,86 @@ class TestExportSecurityRules:
         """
         out = export_security_rules(_vsys(xml))
         assert [r["name"] for r in out] == ["z-first", "a-second"]
+
+    def test_log_start_log_end_yes_no_emitted_as_booleans(self):
+        """#146: per-rule session start/end logging maps to SCM booleans."""
+        xml = """
+        <rulebase><security><rules>
+          <entry name="all-yes"><log-start>yes</log-start><log-end>yes</log-end></entry>
+          <entry name="all-no"><log-start>no</log-start><log-end>no</log-end></entry>
+          <entry name="mixed"><log-start>yes</log-start><log-end>no</log-end></entry>
+        </rules></security></rulebase>
+        """
+        rules = {r["name"]: r for r in export_security_rules(_vsys(xml))}
+        assert rules["all-yes"]["log_start"] is True
+        assert rules["all-yes"]["log_end"] is True
+        assert rules["all-no"]["log_start"] is False
+        assert rules["all-no"]["log_end"] is False
+        assert rules["mixed"]["log_start"] is True
+        assert rules["mixed"]["log_end"] is False
+
+    def test_log_start_log_end_absent_omit_keys(self):
+        xml = """
+        <rulebase><security><rules>
+          <entry name="no-logging-tags">
+            <action>allow</action>
+            <log-setting>forward-to-panorama</log-setting>
+          </entry>
+        </rules></security></rulebase>
+        """
+        rule = export_security_rules(_vsys(xml))[0]
+        assert "log_start" not in rule
+        assert "log_end" not in rule
+        assert rule["log_setting"] == "forward-to-panorama"
+
+    def test_log_start_and_log_end_are_independent(self):
+        xml = """
+        <rulebase><security><rules>
+          <entry name="start-only"><log-start>yes</log-start></entry>
+          <entry name="end-only"><log-end>no</log-end></entry>
+        </rules></security></rulebase>
+        """
+        rules = {r["name"]: r for r in export_security_rules(_vsys(xml))}
+        assert rules["start-only"]["log_start"] is True
+        assert "log_end" not in rules["start-only"]
+        assert "log_start" not in rules["end-only"]
+        assert rules["end-only"]["log_end"] is False
+
+    def test_logging_tag_counts_on_mixed_fixture(self):
+        """Synthetic equivalent of the #146 sample: every tagged rule keeps its flag."""
+        xml = """
+        <rulebase><security><rules>
+          <entry name="r1"><log-start>yes</log-start><log-end>no</log-end></entry>
+          <entry name="r2"><log-start>yes</log-start></entry>
+          <entry name="r3"><log-start>no</log-start><log-end>yes</log-end></entry>
+          <entry name="r4"><log-end>no</log-end></entry>
+          <entry name="r5"/>
+        </rules></security></rulebase>
+        """
+        out = export_security_rules(_vsys(xml))
+        assert sum("log_start" in r for r in out) == 3
+        assert sum("log_end" in r for r in out) == 3
+        assert sum(r.get("log_start") is True for r in out) == 2
+        assert sum(r.get("log_end") is False for r in out) == 2
+        assert "log_start" not in out[-1] and "log_end" not in out[-1]
+
+    def test_build_export_carries_logging_flags(self):
+        """End-to-end wiring: build_export surfaces log_start/log_end in policy."""
+        from export.writer import build_export
+
+        root = ET.fromstring("<config version='11.0.0'/>")
+        vsys = _vsys("""
+        <rulebase><security><rules>
+          <entry name="logged">
+            <action>allow</action>
+            <log-setting>forward-to-panorama</log-setting>
+            <log-start>yes</log-start>
+            <log-end>no</log-end>
+          </entry>
+        </rules></security></rulebase>
+        """)
+        data = build_export(root, vsys, None, None, "x.xml", "vsys1")
+        rule = data["policy"]["security_rules"][0]
+        assert rule["log_start"] is True
+        assert rule["log_end"] is False
+        assert rule["log_setting"] == "forward-to-panorama"
