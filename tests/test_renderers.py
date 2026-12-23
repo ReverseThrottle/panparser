@@ -152,7 +152,7 @@ RENDERERS = [
      ["qos-rule-1", "qos-rule-noaction"],
      "No vsys configuration found."),
     (redist, redist.render_redist_profiles, "n",
-     ["rp-static", "rp-connected"],
+     ["rp-static", "rp-connected", "rp-static-v6", "IPv6"],
      "No network configuration found."),
     (routing, routing.render_routing, "n",
      ["vr-default", "blackhole", "to-vr-branch", "via-tunnel"],
@@ -290,6 +290,23 @@ def test_profiles_renderer_decryption_and_dns_security_both_scopes():
     shared_only = render_text(profiles.render_profiles, None, shared)
     assert "decrypt-shared" in shared_only and "dns-shared" in shared_only
     assert "decrypt-profile" not in shared_only and "dns-default" not in shared_only
+
+
+def test_redist_renderer_shows_both_families():
+    """#144: render_redist_profiles consumes the shared family-aware getter,
+    so IPv4 and IPv6 profiles both render with a visible Family column."""
+    text = render_text(redist.render_redist_profiles, *sample_roots_for("n"))
+    assert "Family" in text
+    v4_line = next(l for l in text.splitlines()
+                   if "rp-static" in l and "rp-static-v6" not in l)
+    v6_line = next(l for l in text.splitlines() if "rp-static-v6" in l)
+    assert "IPv4" in v4_line
+    assert "IPv6" in v6_line
+    # grep matches the family cell too (it is part of the rendered row).
+    v6_only = render_text(redist.render_redist_profiles, *sample_roots_for("n"),
+                          grep="IPv6")
+    assert "rp-static-v6" in v6_only
+    assert "rp-connected" not in v6_only
 
 
 def test_zones_renderer_reads_vsys_root_not_network():

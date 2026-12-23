@@ -38,7 +38,7 @@ from parsers._data import (
     get_pbf_rules,
     get_profiles,
     get_qos_rules,
-    get_redist_profiles,
+    get_redist_profiles_with_family,
     get_routing,
     get_security_rules,
     get_server_profiles,
@@ -393,11 +393,11 @@ SECTIONS: list[dict[str, Any]] = [
     {
         "id": "redist-profiles",
         "title": "Redist Profiles",
-        "columns": ["VR", "Name", "Action", "Filter Type", "Filter Value"],
-        "getter": "get_redist_profiles",
+        "columns": ["VR", "Name", "Family", "Action", "Filter Type", "Filter Value"],
+        "getter": "get_redist_profiles_with_family",
         "roots": "network",
-        "row_fn": lambda i, r: (r[0], r[1], r[2], r[3], r[4]),
-        "detail_keys": ["VR", "Name", "Action", "Filter Type", "Filter Value"],
+        "row_fn": lambda i, r: (r[0], r[1], r[5], r[2], r[3], r[4]),
+        "detail_keys": ["VR", "Name", "Action", "Filter Type", "Filter Value", "Family"],
     },
 ]
 
@@ -437,7 +437,7 @@ GETTERS = {
     "get_ipsec_tunnels": get_ipsec_tunnels,
     "get_bgp_peers": get_bgp_peers,
     "get_ospf_areas": get_ospf_areas,
-    "get_redist_profiles": get_redist_profiles,
+    "get_redist_profiles_with_family": get_redist_profiles_with_family,
 }
 
 

@@ -480,6 +480,45 @@ def test_redist_profiles_filter_extraction(roots):
     # rp-static uses child-tag <action><redist/></action>; findtext sees no text
     assert rows["rp-static"] == ("vr-default", "rp-static", "", "type", "static")
     assert rows["rp-connected"] == ("vr-default", "rp-connected", "no-redist", "", "")
+    # #144: <redist-profile-ipv6> entries are enumerated too, same 5-tuple shape
+    assert rows["rp-static-v6"] == ("vr-default", "rp-static-v6", "", "type", "ospfv3")
+
+
+def test_redist_profiles_with_family_reads_both_containers():
+    """#144 reproducer: both protocol/redist-profile and
+    protocol/redist-profile-ipv6 entries are enumerated per VR, and the
+    address family comes from the container tag (filter_type is the literal
+    child tag "type"; filter_value carries the protocol value)."""
+    net = ET.fromstring(
+        "<network><virtual-router>"
+        "<entry name='vr-default'><protocol>"
+        "<redist-profile><entry name='Redist-DefaultRT'>"
+        "<action>redist</action>"
+        "<filter><type><member>ospf</member></type></filter>"
+        "</entry></redist-profile>"
+        "<redist-profile-ipv6><entry name='Redist-DefaultRT-v6'>"
+        "<action>redist</action>"
+        "<filter><type><member>ospfv3</member></type></filter>"
+        "</entry></redist-profile-ipv6>"
+        "</protocol></entry>"
+        "<entry name='vr-other'><protocol>"
+        "<redist-profile-ipv6><entry name='Redist-Other-v6'>"
+        "<action>no-redist</action>"
+        "</entry></redist-profile-ipv6>"
+        "</protocol></entry>"
+        "</virtual-router></network>"
+    )
+    rows = _data.get_redist_profiles_with_family(net)
+    assert rows == [
+        ("vr-default", "Redist-DefaultRT", "redist", "type", "ospf", "IPv4"),
+        ("vr-default", "Redist-DefaultRT-v6", "redist", "type", "ospfv3", "IPv6"),
+        ("vr-other", "Redist-Other-v6", "no-redist", "", "", "IPv6"),
+    ]
+    # The test-locked 5-tuple getter enumerates both families as well.
+    assert _data.get_redist_profiles(net) == [row[:5] for row in rows]
+    assert [r[1] for r in _data.get_redist_profiles(net)] == [
+        "Redist-DefaultRT", "Redist-DefaultRT-v6", "Redist-Other-v6",
+    ]
 
 
 def test_ip_sort_key_invalid_address():

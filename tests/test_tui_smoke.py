@@ -155,6 +155,39 @@ def test_profiles_tab_shows_decryption_and_dns_security():
     run_app_test(_app_factory, body)
 
 
+def test_redist_profiles_tab_shows_ipv4_and_ipv6_families():
+    """#144: the TUI redist-profiles tab uses the same family-aware getter as
+    the CLI renderer, so <redist-profile-ipv6> rows appear with a Family
+    column instead of being dropped."""
+
+    async def body(app, pilot):
+        await pilot.pause()
+        tc = app.query_one(TabbedContent)
+        tc.active = "tab-redist-profiles"
+        await pilot.pause()
+        dt = app.query_one("#dt-redist-profiles", DataTable)
+        rows = app._section_data["redist-profiles"]
+        names = {r[1]: r for r in rows}
+        assert {"rp-static", "rp-static-v6"} <= set(names)
+        assert names["rp-static"][5] == "IPv4"
+        assert names["rp-static-v6"][5] == "IPv6"
+        assert dt.row_count == len(rows)
+        idx = next(i for i, r in enumerate(rows) if r[1] == "rp-static-v6")
+        assert [str(c) for c in dt.get_row_at(idx)] == [
+            "vr-default", "rp-static-v6", "IPv6", "", "type", "ospfv3",
+        ]
+        # Detail bar labels the raw getter row positionally (Family last).
+        await pilot.press("escape")
+        for _ in range(idx):
+            await pilot.press("down")
+        await pilot.pause()
+        detail = str(app.query_one("#detail-bar", Static).render())
+        assert "Name: rp-static-v6" in detail
+        assert "Family: IPv6" in detail
+
+    run_app_test(_app_factory, body)
+
+
 def test_filter_binding_narrows_rows_and_r_resets():
     async def body(app, pilot):
         await pilot.pause()
