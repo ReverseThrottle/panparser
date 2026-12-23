@@ -204,17 +204,17 @@ def test_interfaces_types_subinterfaces_and_bare_parents(roots):
     assert by_name["ethernet1/3"][2] == "layer2"
     assert by_name["ethernet1/4"][1:3] == ("ethernet", "")  # virtual-wire: no ip/mode
     assert by_name["ae1"] == ("ae1", "ae", "10.2.2.1/24", "", "aggregate uplink")
-    # loopback parent has a mgmt profile and no loopback.1 unit -> bare row,
-    # then the real loopback.5 unit
-    assert ("loopback", "loopback", "", "", "") in rows
+    # loopback parent has a mgmt profile and no loopback.1 unit -> normalized
+    # row loopback.1, then the real loopback.5 unit
+    assert ("loopback.1", "loopback", "", "", "") in rows
     assert by_name["loopback.5"] == ("loopback.5", "loopback", "10.255.255.5/32", "", "router id")
-    # tunnel parent has top-level IP and no units -> bare synthesized row
-    assert ("tunnel", "tunnel", "10.3.3.1/30", "", "") in rows
+    # tunnel parent has top-level IP and no units -> synthesized tunnel.1 row
+    assert ("tunnel.1", "tunnel", "10.3.3.1/30", "", "") in rows
     assert by_name["vlan.100"] == ("vlan.100", "vlan", "10.30.30.1/24", "", "")
-    # natural sort: ae1 < ethernet1/* < loopback < loopback.5 < tunnel < vlan.100
+    # natural sort: ae1 < ethernet1/* < loopback.1 < loopback.5 < tunnel.1 < vlan.100
     assert [r[0] for r in rows] == [
         "ae1", "ethernet1/1", "ethernet1/2", "ethernet1/3", "ethernet1/4",
-        "ethernet1/6", "loopback", "loopback.5", "tunnel", "vlan.100",
+        "ethernet1/6", "loopback.1", "loopback.5", "tunnel.1", "vlan.100",
     ]
 
 

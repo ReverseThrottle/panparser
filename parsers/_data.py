@@ -1,7 +1,12 @@
 """Pure data extraction — no rendering. Returns plain Python tuples for the TUI."""
 from __future__ import annotations
 from xml.etree.ElementTree import Element
-from ._helpers import iter_entries, get_members, find_first
+from ._helpers import (
+    bare_parent_interface_aliases,
+    iter_entries,
+    get_members,
+    find_first,
+)
 
 from .addresses import _extract_addr
 from .services import _extract_service
@@ -157,7 +162,9 @@ def get_interfaces(network_root) -> list[tuple]:
             rows.append((name, label, ip_or_mode, "; ".join(subs), comment))
 
     # Loopback, tunnel, vlan: named entries are under <units/entry>;
-    # bare parent may also carry IPs/management profile directly.
+    # bare parent may also carry IPs/management profile directly and is
+    # displayed under the same distinct name the exporter assigns it.
+    bare_aliases = bare_parent_interface_aliases(network_root)
     for itype, label, bare_name in (
         ("loopback", "loopback", "loopback"),
         ("tunnel",   "tunnel",   "tunnel"),
@@ -166,11 +173,10 @@ def get_interfaces(network_root) -> list[tuple]:
         container = iface_root.find(itype)
         if container is None:
             continue
-        unit_names = {e.get("name", "") for e in container.findall("units/entry")}
-        parent_ip = _get_first_ip(container)
-        parent_mgmt = container.findtext("interface-management-profile")
-        if (parent_ip or parent_mgmt) and f"{bare_name}.1" not in unit_names:
-            rows.append((bare_name, label, parent_ip or "", "", ""))
+        if bare_name in bare_aliases:
+            parent_ip = _get_first_ip(container)
+            comment = container.findtext("comment") or ""
+            rows.append((bare_aliases[bare_name], label, parent_ip or "", "", comment))
         for entry in container.findall("units/entry"):
             name = entry.get("name", "")
             ip, mode, subs = _extract_iface_detail(entry)
@@ -847,14 +853,15 @@ def get_virtual_routers_export(network_root: Element | None) -> list[dict]:
         return []
 
     results = []
+    bare_aliases = bare_parent_interface_aliases(network_root)
     for vr in vr_container.findall("entry"):
         vr_name = vr.get("name", "")
         notes: list[str] = []
 
         interfaces = get_members(vr, "interface/member")
-        static_routes = _get_static_routes_export(vr, notes)
-        bgp = _get_bgp_export(vr, notes)
-        ospf = _get_ospf_export(vr, notes)
+        static_routes = _get_static_routes_export(vr, notes, bare_aliases)
+        bgp = _get_bgp_export(vr, notes, bare_aliases)
+        ospf = _get_ospf_export(vr, notes, bare_aliases)
         ecmp = _get_ecmp_export(vr)
 
         results.append({
@@ -870,7 +877,11 @@ def get_virtual_routers_export(network_root: Element | None) -> list[dict]:
     return results
 
 
-def _get_static_routes_export(vr_entry: Element, notes: list[str]) -> list[dict]:
+def _get_static_routes_export(
+    vr_entry: Element,
+    notes: list[str],
+    bare_aliases: dict[str, str] | None = None,
+) -> list[dict]:
     """Extract static routes from a VR entry as SCM-shaped dicts."""
     routes = []
     sr_container = vr_entry.find("routing-table/ip/static-route")
@@ -881,6 +892,13 @@ def _get_static_routes_export(vr_entry: Element, notes: list[str]) -> list[dict]
         name = route.get("name", "")
         destination = route.findtext("destination") or ""
         interface = route.findtext("interface") or ""
+        resolved_interface = (bare_aliases or {}).get(interface)
+        if resolved_interface:
+            notes.append(
+                f"static-route '{name}': interface '{interface}' rewritten to exported "
+                f"interface '{resolved_interface}' (bare parent disambiguated for SCM)"
+            )
+            interface = resolved_interface
 
         try:
             metric = int(route.findtext("metric") or 0) or None
@@ -934,7 +952,11 @@ def _extract_nexthop_export(route: Element) -> tuple[str, str | None]:
     return "none", None
 
 
-def _get_bgp_export(vr_entry: Element, notes: list[str]) -> dict:
+def _get_bgp_export(
+    vr_entry: Element,
+    notes: list[str],
+    bare_aliases: dict[str, str] | None = None,
+) -> dict:
     """Extract BGP configuration from a VR entry as an SCM-shaped dict."""
     bgp_el = vr_entry.find("protocol/bgp")
     base: dict = {
@@ -977,6 +999,14 @@ def _get_bgp_export(vr_entry: Element, notes: list[str]) -> dict:
                     peer_name = peer.get("name", "")
                     local_ip = peer.findtext("local-address/ip") or ""
                     local_interface = peer.findtext("local-address/interface") or ""
+                    resolved_interface = (bare_aliases or {}).get(local_interface)
+                    if resolved_interface:
+                        notes.append(
+                            f"bgp peer '{peer_name}' in peer-group '{pg_name}': "
+                            f"local_interface '{local_interface}' rewritten to exported "
+                            f"interface '{resolved_interface}' (bare parent disambiguated for SCM)"
+                        )
+                        local_interface = resolved_interface
                     peers.append({
                         "name": peer_name,
                         "enable": peer.findtext("enable") != "no",
@@ -1055,7 +1085,11 @@ def _get_bgp_export(vr_entry: Element, notes: list[str]) -> dict:
     return base
 
 
-def _get_ospf_export(vr_entry: Element, notes: list[str]) -> dict:
+def _get_ospf_export(
+    vr_entry: Element,
+    notes: list[str],
+    bare_aliases: dict[str, str] | None = None,
+) -> dict:
     """Extract OSPF configuration from a VR entry as an SCM-shaped dict."""
     ospf_el = vr_entry.find("protocol/ospf")
     base: dict = {
@@ -1092,6 +1126,14 @@ def _get_ospf_export(vr_entry: Element, notes: list[str]) -> dict:
             if iface_container is not None:
                 for iface in iface_container.findall("entry"):
                     iface_name = iface.get("name", "")
+                    resolved_iface = (bare_aliases or {}).get(iface_name)
+                    if resolved_iface:
+                        notes.append(
+                            f"ospf area '{area_id}' interface '{iface_name}' rewritten to "
+                            f"exported interface '{resolved_iface}' "
+                            f"(bare parent disambiguated for SCM)"
+                        )
+                        iface_name = resolved_iface
                     link_type_el = iface.find("link-type")
                     link_type = (
                         next((c.tag for c in link_type_el), "broadcast")
