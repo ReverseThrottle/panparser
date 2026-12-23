@@ -132,6 +132,20 @@ def test_readme_known_limitations_names_email_server_profiles():
     )
 
 
+def test_readme_known_limitations_names_ipv6_redist_profiles():
+    """#141: the Known Limitations section must document IPv6 redist profiles."""
+    tail = README.split("## Known Limitations", 1)[1]
+    section = tail.split("\n## ", 1)[0]
+    assert re.search(r"### IPv6 BGP Redistribution Profiles", section), (
+        "README Known Limitations must document the IPv6 redist-profile "
+        "limitation (bgp.redist_profiles_ipv6, no SCM model to push into)"
+    )
+    assert "bgp.redist_profiles_ipv6" in section, (
+        "README Known Limitations IPv6 redist entry must name the "
+        "bgp.redist_profiles_ipv6 export field"
+    )
+
+
 def _module_source(module: str) -> Path | None:
     """Repo-local source file for a dotted module name, if it exists."""
     rel = module.replace(".", "/")

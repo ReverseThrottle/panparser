@@ -310,6 +310,14 @@ any encrypted SMTP auth password. pan-scm-sdk 0.14.0 has no EmailServerProfile m
 them into — the export emits a runtime migration warning when email server profiles are
 present, and the profiles must be recreated manually in SCM after migration if needed.
 
+### IPv6 BGP Redistribution Profiles
+
+PAN-OS `<redist-profile-ipv6>` entries are exported under `bgp.redist_profiles_ipv6` on each
+virtual router for reference only; IPv4 profiles stay in `bgp.redist_profiles`. pan-scm-sdk
+0.14.0 models `BgpRedistributionProfile` with an IPv4 container only, so the export emits a
+runtime migration warning naming the IPv6 redist rules that depend on these profiles, and the
+profiles must be recreated manually in SCM after migration.
+
 ---
 
 ## Development / Running the tests
