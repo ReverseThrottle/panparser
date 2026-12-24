@@ -25,6 +25,7 @@ from export.objects import (
     export_decryption_rules,
     export_authentication_rules,
     export_pbf_rules,
+    export_app_override_rules,
     export_qos_rules,
     export_qos_interface_profiles,
     export_ike_crypto_profiles,
@@ -389,6 +390,7 @@ def build_export(
     decryption_rules   = [] if dg else export_decryption_rules(vsys_root)
     authentication_rules = [] if dg else export_authentication_rules(vsys_root)
     pbf_rules          = [] if dg else export_pbf_rules(vsys_root)
+    application_override_rules = [] if dg else export_app_override_rules(vsys_root)
     qos_rules          = [] if dg else export_qos_rules(vsys_root)
 
     ike_crypto_profiles   = export_ike_crypto_profiles(network_root)
@@ -1006,6 +1008,7 @@ def build_export(
             "decryption_rules": decryption_rules,
             "authentication_rules": authentication_rules,
             "pbf_rules": pbf_rules,
+            "application_override_rules": application_override_rules,
             "qos_rules": qos_rules,
             "dos_protection_rules": dos_protection_rules,
         },
@@ -1175,6 +1178,7 @@ def write_export(data: dict, output_path: str) -> None:
         f"{len(pol.get('decryption_rules',[]))} decryption_rules  "
         f"{len(pol.get('authentication_rules',[]))} auth_rules  "
         f"{len(pol.get('pbf_rules',[]))} pbf_rules  "
+        f"{len(pol.get('application_override_rules',[]))} app_override_rules  "
         f"{len(pol.get('qos_rules',[]))} qos_rules",
         file=sys.stderr,
     )

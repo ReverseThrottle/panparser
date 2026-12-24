@@ -98,8 +98,8 @@ PANORAMA = """
 """
 
 POLICY_KEYS = ("security_rules", "nat_rules", "decryption_rules",
-               "authentication_rules", "pbf_rules", "qos_rules",
-               "dos_protection_rules")
+               "authentication_rules", "pbf_rules", "application_override_rules",
+               "qos_rules", "dos_protection_rules")
 
 
 @pytest.fixture

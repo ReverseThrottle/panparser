@@ -232,7 +232,8 @@ Exported to ~/exports/fw1.json  [fw1  PAN-OS 10.2.0]
   },
   "policy": {
     "security_rules", "nat_rules", "decryption_rules",
-    "authentication_rules", "pbf_rules", "qos_rules", "dos_protection_rules"
+    "authentication_rules", "pbf_rules", "application_override_rules",
+    "qos_rules", "dos_protection_rules"
   },
   "zones": [ ... ],
   "security_profiles": {
