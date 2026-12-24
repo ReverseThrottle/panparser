@@ -381,10 +381,10 @@ def export_security_rules(vsys_root) -> list[dict]:
     return out
 
 
-def _extract_source_translation(rule: Element) -> dict | None:
+def _extract_source_translation(rule: Element) -> tuple[dict | None, list[str]]:
     src_nat = rule.find("source-translation")
     if src_nat is None:
-        return None
+        return None, []
     # dynamic-ip-and-port
     dipap = src_nat.find("dynamic-ip-and-port")
     if dipap is not None:
@@ -395,24 +395,38 @@ def _extract_source_translation(rule: Element) -> dict | None:
             ia: dict = {"interface": iface}
             if ip:
                 ia["ip"] = ip
-            return {"dynamic_ip_and_port": {"interface_address": ia}}
+            return {"dynamic_ip_and_port": {"interface_address": ia}}, []
         translated = get_members(dipap, "translated-address/member")
         if translated:
-            return {"dynamic_ip_and_port": {"translated_address": translated}}
+            return {"dynamic_ip_and_port": {"translated_address": translated}}, []
     # dynamic-ip
     dip = src_nat.find("dynamic-ip")
     if dip is not None:
-        translated = get_members(dip, "translated-address/member")
-        return {"dynamic_ip": {"translated_address": translated}}
+        d: dict = {"translated_address": get_members(dip, "translated-address/member")}
+        notes: list[str] = []
+        fallback = dip.find("fallback")
+        if fallback is not None:
+            fallback_address = get_members(fallback, "translated-address/member")
+            if fallback_address:
+                d["fallback_type"] = "translated_address"
+                d["fallback_address"] = fallback_address
+            else:
+                form = next((child.tag for child in fallback), "empty")
+                notes.append(
+                    f"source-translation dynamic-ip fallback ({form}) was not "
+                    "exported — the exporter only maps translated-address "
+                    "fallbacks; recreate it manually in SCM"
+                )
+        return {"dynamic_ip": d}, notes
     # static-ip
     sip = src_nat.find("static-ip")
     if sip is not None:
         translated = sip.findtext("translated-address") or ""
-        d: dict = {"static_ip": {"translated_address": translated}}
+        d = {"static_ip": {"translated_address": translated}}
         if sip.findtext("bi-directional") == "yes":
             d["static_ip"]["bi_directional"] = "yes"
-        return d
-    return None
+        return d, []
+    return None, []
 
 
 def _extract_destination_translation(rule: Element) -> dict | None:
@@ -1634,7 +1648,7 @@ def export_nat_rules(vsys_root) -> list[dict]:
         service = rule.findtext("service") or "any"
         desc = rule.findtext("description") or ""
         tags = get_members(rule, "tag/member")
-        src_translation = _extract_source_translation(rule)
+        src_translation, src_notes = _extract_source_translation(rule)
         dst_translation = _extract_destination_translation(rule)
 
         d: dict = {
@@ -1650,6 +1664,8 @@ def export_nat_rules(vsys_root) -> list[dict]:
             d["disabled"] = True
         if src_translation:
             d["source_translation"] = src_translation
+        if src_notes:
+            d.setdefault("_migration_notes", []).extend(src_notes)
         if dst_translation:
             d["destination_translation"] = dst_translation
         if desc:
