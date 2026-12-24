@@ -176,6 +176,16 @@ def test_nat_rules_translation_modes(roots):
     assert both[2] is True  # disabled
     assert both[8] == "src+dst"
     assert both[9] == "dst-nat → 10.1.1.50\nDIPP (ethernet1/2)"
+    # #154: <dynamic-destination-translation> renders like the static form,
+    # including translated-port, and participates in nat_type.
+    assert rows["nat-dynamic-dst"][8:10] == (
+        "dst-nat", "dst-nat → 10.1.1.60:9443",
+    )
+    assert rows["nat-src-dynamic-dst"][8:10] == (
+        "src+dst", "dst-nat → 10.1.1.70\nstatic → 10.1.1.20",
+    )
+    # Both containers present: static <destination-translation> wins.
+    assert rows["nat-both-dst"][8:10] == ("dst-nat", "dst-nat → 10.1.1.50")
     assert rows["nat-none"][8:10] == ("none", "")
 
 

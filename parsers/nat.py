@@ -60,7 +60,15 @@ def render_nat_rules(vsys_root: Element | None, console, grep: str | None = None
 
 def _extract_nat_translation(rule: Element) -> tuple[str, str]:
     src_nat = rule.find("source-translation")
-    dst_nat = rule.find("destination-translation")
+    # PAN-OS emits destination translation in one of two sibling containers:
+    # the static <destination-translation> or the dynamic
+    # <dynamic-destination-translation> (issue #154). Both carry the same
+    # <translated-address>/<translated-port> children. find_first selects by
+    # presence, so the static container wins on a (schema-invalid) rule
+    # carrying both — same precedence as the exporter (#150).
+    dst_nat = find_first(
+        rule, "destination-translation", "dynamic-destination-translation",
+    )
 
     parts = []
     if dst_nat is not None:

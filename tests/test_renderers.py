@@ -133,7 +133,7 @@ RENDERERS = [
      ["mon-default"],
      "No network configuration found."),
     (nat, nat.render_nat_rules, "v",
-     ["nat-dipp-iface", "nat-static", "nat-dst", "nat-none"],
+     ["nat-dipp-iface", "nat-static", "nat-dst", "nat-dynamic-dst", "nat-none"],
      "No vsys configuration found."),
     (ospf, ospf.render_ospf_areas, "n",
      ["vr-default", "0.0.0.0", "ethernet1/1", "loopback.5"],
@@ -236,6 +236,19 @@ def test_grep_narrows_rendered_rows():
     text = render_text(security.render_security_rules, *sample_roots_for("v"), grep="DENY")
     assert "deny-all" in text
     assert "allow-web" not in text
+
+
+def test_nat_renderer_shows_dynamic_destination_translation():
+    """#154: the CLI NAT table renders <dynamic-destination-translation>
+    cells like static ones (with translated-port) and prefers the static
+    <destination-translation> when both containers are present."""
+    text = render_text(nat.render_nat_rules, *sample_roots_for("v"))
+    dynamic_line = next(l for l in text.splitlines() if "nat-dynamic-dst" in l)
+    assert "dst-nat → 10.1.1.60:9443" in dynamic_line
+    assert "dst-nat → 10.1.1.70" in text
+    both_dst_line = next(l for l in text.splitlines() if "nat-both-dst" in l)
+    assert "10.1.1.50" in both_dst_line
+    assert "10.1.1.99" not in text
 
 
 def test_grep_matching_nothing_renders_empty_state():
