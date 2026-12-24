@@ -776,8 +776,34 @@ def get_ospf_areas(network_root) -> list[tuple]:
     return rows
 
 
-def get_redist_profiles(network_root) -> list[tuple]:
-    """(vr_name, name, action, filter_type, filter_value)"""
+REDIST_PROFILE_FAMILIES = (
+    ("protocol/redist-profile", "IPv4"),
+    ("protocol/redist-profile-ipv6", "IPv6"),
+)
+
+
+def _extract_redist_filter(entry) -> tuple[str, str]:
+    """(filter_type, filter_value) for one redist-profile entry."""
+    filter_el = entry.find("filter")
+    if filter_el is None:
+        return "", ""
+    type_child = next(iter(filter_el), None)
+    if type_child is None:
+        return "", ""
+    val_child = next(iter(type_child), None)
+    value = val_child.text if val_child is not None else (type_child.text or "")
+    return type_child.tag, value or ""
+
+
+def get_redist_profiles_with_family(network_root) -> list[tuple]:
+    """(vr_name, name, action, filter_type, filter_value, family)
+
+    Enumerates both ``protocol/redist-profile`` (IPv4) and
+    ``protocol/redist-profile-ipv6`` (IPv6) entries under every VR. The
+    family is derived from the container tag: ``filter_type`` is the literal
+    child tag ("type") and ``filter_value`` carries the protocol value (e.g.
+    ospf vs ospfv3), so neither can reliably identify the family.
+    """
     rows = []
     if network_root is None:
         return rows
@@ -786,27 +812,26 @@ def get_redist_profiles(network_root) -> list[tuple]:
         return rows
     for vr in vr_container.findall("entry"):
         vr_name = vr.get("name", "")
-        rp_container = vr.find("protocol/redist-profile")
-        if rp_container is None:
-            continue
-        for entry in rp_container.findall("entry"):
-            name = entry.get("name", "")
-            action = entry.findtext("action") or ""
-            filter_el = entry.find("filter")
-            if filter_el is not None:
-                type_child = next(iter(filter_el), None)
-                if type_child is not None:
-                    filter_type = type_child.tag
-                    val_child = next(iter(type_child), None)
-                    filter_value = val_child.text if val_child is not None else (type_child.text or "")
-                else:
-                    filter_type = ""
-                    filter_value = ""
-            else:
-                filter_type = ""
-                filter_value = ""
-            rows.append((vr_name, name, action, filter_type, filter_value or ""))
+        for container_path, family in REDIST_PROFILE_FAMILIES:
+            rp_container = vr.find(container_path)
+            if rp_container is None:
+                continue
+            for entry in rp_container.findall("entry"):
+                filter_type, filter_value = _extract_redist_filter(entry)
+                rows.append((
+                    vr_name,
+                    entry.get("name", ""),
+                    entry.findtext("action") or "",
+                    filter_type,
+                    filter_value,
+                    family,
+                ))
     return rows
+
+
+def get_redist_profiles(network_root) -> list[tuple]:
+    """(vr_name, name, action, filter_type, filter_value) — both families."""
+    return [row[:5] for row in get_redist_profiles_with_family(network_root)]
 
 
 def get_gp_portals(vsys_root) -> list[tuple]:

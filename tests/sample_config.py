@@ -936,6 +936,15 @@ tests/viewer_harness.py expectations.
                   <priority>2</priority>
                 </entry>
               </redist-profile>
+              <redist-profile-ipv6>
+                <entry name="rp-static-v6">
+                  <action><redist/></action>
+                  <priority>1</priority>
+                  <filter>
+                    <type><member>ospfv3</member></type>
+                  </filter>
+                </entry>
+              </redist-profile-ipv6>
             </protocol>
             <ecmp>
               <enable>yes</enable>
