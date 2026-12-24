@@ -66,3 +66,53 @@ def grep_row(grep: str | None, *values: str) -> bool:
         return True
     needle = grep.lower()
     return any(needle in v.lower() for v in values)
+
+
+BARE_PARENT_INTERFACE_TYPES = ("loopback", "tunnel", "vlan")
+
+
+def next_free_bare_parent_name(bare_name: str, unit_names: set[str]) -> str:
+    """Return the lowest-numbered '<bare>.N' not already used by a unit.
+
+    SCM has no bare 'loopback'/'tunnel'/'vlan' variable, so a bare parent
+    interface that carries its own IPs/management profile must be exported
+    under a numbered name. Starting at .1 preserves the historical default,
+    and skipping occupied numbers makes a collision with an existing
+    '<bare>.1' unit deterministic instead of dropping the parent.
+    """
+    suffix = 1
+    while f"{bare_name}.{suffix}" in unit_names:
+        suffix += 1
+    return f"{bare_name}.{suffix}"
+
+
+def _has_bare_parent_config(container: Element) -> bool:
+    return bool(
+        [e for e in container.findall("ip/entry") if e.get("name")]
+        or container.findtext("interface-management-profile")
+    )
+
+
+def bare_parent_interface_aliases(network_root: Element | None) -> dict[str, str]:
+    """Map bare parent names exported under a distinct name to that name.
+
+    Every bare-parent export consumer (interface exporters, export
+    reconciliation, and VR export) uses this helper so they all agree on the
+    deterministic '<bare>.N' choice when '<bare>.1' is already occupied by a
+    unit. Viewer and TUI getters intentionally keep raw PAN-OS bare names.
+    """
+    if network_root is None:
+        return {}
+    iface_root = network_root.find("interface")
+    if iface_root is None:
+        return {}
+    aliases: dict[str, str] = {}
+    for bare_name in BARE_PARENT_INTERFACE_TYPES:
+        container = iface_root.find(bare_name)
+        if container is None or not _has_bare_parent_config(container):
+            continue
+        unit_names = {
+            e.get("name", "") for e in container.findall("units/entry")
+        }
+        aliases[bare_name] = next_free_bare_parent_name(bare_name, unit_names)
+    return aliases

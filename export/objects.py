@@ -6,7 +6,12 @@ The 'folder' key is intentionally omitted — the migration script supplies it a
 from __future__ import annotations
 from xml.etree.ElementTree import Element
 
-from parsers._helpers import iter_entries, get_members, find_first
+from parsers._helpers import (
+    bare_parent_interface_aliases,
+    iter_entries,
+    get_members,
+    find_first,
+)
 
 # ── PAN-OS color token → SCM color name ──────────────────────────────────────
 # SCM valid colors: Azure Blue, Black, Blue, Blue Gray, Blue Violet, Brown,
@@ -759,8 +764,9 @@ def export_loopback_interfaces(network_root: Element | None) -> tuple[list[dict]
     """Loopback interfaces: numbered units at interface/loopback/units/entry.
 
     Also detects the bare 'loopback' parent when it carries IPs or a management
-    profile directly (no unit number). Exports it as 'loopback.1' and emits a
-    migration note. Skipped if 'loopback.1' already exists as a numbered unit.
+    profile directly (no unit number). Exports it under a deterministic
+    numbered name ('loopback.1', or the next free 'loopback.N' when .1 already
+    exists as a numbered unit) and emits a migration note naming the rename.
     """
     if network_root is None:
         return [], []
@@ -772,20 +778,26 @@ def export_loopback_interfaces(network_root: Element | None) -> tuple[list[dict]
     out: list[dict] = []
 
     units = lo_root.find("units")
-    unit_names = {e.get("name", "") for e in units.findall("entry")} if units is not None else set()
-
     parent_ips = [e.get("name", "") for e in lo_root.findall("ip/entry") if e.get("name")]
     parent_mgmt = lo_root.findtext("interface-management-profile")
-    if (parent_ips or parent_mgmt) and "loopback.1" not in unit_names:
-        d: dict = {"name": "loopback.1"}
+    parent_comment = lo_root.findtext("comment")
+    exported_name = bare_parent_interface_aliases(network_root).get("loopback")
+    if exported_name:
+        d: dict = {"name": exported_name}
+        if parent_comment:
+            d["comment"] = parent_comment
         if parent_mgmt:
             d["interface_management_profile"] = parent_mgmt
         if parent_ips:
             d["ip"] = [{"name": ip} for ip in parent_ips]
         out.append(d)
+        collision = (
+            f"collision with existing 'loopback.1'; deterministic next-free unit number assigned. "
+            if exported_name != "loopback.1" else ""
+        )
         notes.append(
-            "Bare 'loopback' parent interface (no unit number) normalized to 'loopback.1' "
-            "— IPs and management profile carried over. Verify unit assignment in SCM."
+            f"Bare 'loopback' parent interface (no unit number) normalized to '{exported_name}' "
+            f"— {collision}IPs and management profile carried over. Verify unit assignment in SCM."
         )
 
     if units is not None:
@@ -812,9 +824,10 @@ def export_loopback_interfaces(network_root: Element | None) -> tuple[list[dict]
 def export_tunnel_interfaces(network_root: Element | None) -> tuple[list[dict], list[str]]:
     """Tunnel interfaces: numbered units at interface/tunnel/units/entry.
 
-    Also detects the bare 'tunnel' parent when it carries IPs directly.
-    Exports it as 'tunnel.1' and emits a migration note.
-    Skipped if 'tunnel.1' already exists as a numbered unit.
+    Also detects the bare 'tunnel' parent when it carries IPs or a management
+    profile directly. Exports it under the deterministic next-free 'tunnel.N'
+    name (without interface_management_profile, matching numbered tunnel.N
+    units) and emits a migration note naming the rename.
     """
     if network_root is None:
         return [], []
@@ -826,15 +839,24 @@ def export_tunnel_interfaces(network_root: Element | None) -> tuple[list[dict], 
     out: list[dict] = []
 
     units = tun_root.find("units")
-    unit_names = {e.get("name", "") for e in units.findall("entry")} if units is not None else set()
-
     parent_ips = [e.get("name", "") for e in tun_root.findall("ip/entry") if e.get("name")]
-    if parent_ips and "tunnel.1" not in unit_names:
-        d: dict = {"name": "tunnel.1", "ip": [{"name": ip} for ip in parent_ips]}
+    parent_comment = tun_root.findtext("comment")
+    exported_name = bare_parent_interface_aliases(network_root).get("tunnel")
+    if exported_name:
+        d: dict = {"name": exported_name}
+        if parent_comment:
+            d["comment"] = parent_comment
+        if parent_ips:
+            d["ip"] = [{"name": ip} for ip in parent_ips]
         out.append(d)
+        collision = (
+            f"collision with existing 'tunnel.1'; deterministic next-free unit number assigned. "
+            if exported_name != "tunnel.1" else ""
+        )
+        carried = "IPs carried over. " if parent_ips else ""
         notes.append(
-            "Bare 'tunnel' parent interface (no unit number) normalized to 'tunnel.1' "
-            "— IPs carried over. Verify unit assignment in SCM."
+            f"Bare 'tunnel' parent interface (no unit number) normalized to '{exported_name}' "
+            f"— {collision}{carried}Verify unit assignment in SCM."
         )
 
     if units is not None:
@@ -856,8 +878,8 @@ def export_vlan_interfaces(network_root: Element | None) -> tuple[list[dict], li
     """VLAN interfaces: numbered units at interface/vlan/units/entry.
 
     Also detects the bare 'vlan' parent when it carries IPs or a management
-    profile directly. Exports it as 'vlan.1' and emits a migration note.
-    Skipped if 'vlan.1' already exists as a numbered unit.
+    profile directly. Exports it under the deterministic next-free 'vlan.N'
+    name and emits a migration note naming the rename.
     """
     if network_root is None:
         return [], []
@@ -869,20 +891,26 @@ def export_vlan_interfaces(network_root: Element | None) -> tuple[list[dict], li
     out: list[dict] = []
 
     units = vlan_root.find("units")
-    unit_names = {e.get("name", "") for e in units.findall("entry")} if units is not None else set()
-
     parent_ips = [e.get("name", "") for e in vlan_root.findall("ip/entry") if e.get("name")]
     parent_mgmt = vlan_root.findtext("interface-management-profile")
-    if (parent_ips or parent_mgmt) and "vlan.1" not in unit_names:
-        d: dict = {"name": "vlan.1"}
+    parent_comment = vlan_root.findtext("comment")
+    exported_name = bare_parent_interface_aliases(network_root).get("vlan")
+    if exported_name:
+        d: dict = {"name": exported_name}
+        if parent_comment:
+            d["comment"] = parent_comment
         if parent_mgmt:
             d["interface_management_profile"] = parent_mgmt
         if parent_ips:
             d["ip"] = [{"name": ip} for ip in parent_ips]
         out.append(d)
+        collision = (
+            f"collision with existing 'vlan.1'; deterministic next-free unit number assigned. "
+            if exported_name != "vlan.1" else ""
+        )
         notes.append(
-            "Bare 'vlan' parent interface (no unit number) normalized to 'vlan.1' "
-            "— IPs and management profile carried over. Verify unit assignment in SCM."
+            f"Bare 'vlan' parent interface (no unit number) normalized to '{exported_name}' "
+            f"— {collision}IPs and management profile carried over. Verify unit assignment in SCM."
         )
 
     if units is not None:

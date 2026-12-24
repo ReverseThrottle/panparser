@@ -8,6 +8,7 @@ from xml.etree.ElementTree import Element
 
 from parsers._data import get_virtual_routers_export
 from parsers._devicegroup import DeviceGroupScope
+from parsers._helpers import bare_parent_interface_aliases
 from export.objects import (
     export_tags,
     export_addresses,
@@ -224,11 +225,18 @@ def _apply_renames(data: dict, rename_map: dict[str, str]) -> dict:
 def _reconcile_interface_members(
     owners: list[dict],
     known_interfaces: set[str],
-    normalized_bare_interfaces: set[str],
+    bare_parent_aliases: dict[str, str] | set[str],
     owner_type: str,
     object_path_prefix: str,
 ) -> list[dict]:
-    """Validate zone/VR members against interfaces produced by the exporter."""
+    """Validate zone/VR members against interfaces produced by the exporter.
+
+    ``bare_parent_aliases`` maps a bare parent name ('loopback'/'tunnel'/
+    'vlan') to the distinct '<bare>.N' name the exporter gave it. Callers may
+    also pass the legacy set form when every alias is the default '.1'.
+    """
+    if not isinstance(bare_parent_aliases, dict):
+        bare_parent_aliases = {name: f"{name}.1" for name in bare_parent_aliases}
     warnings = []
     for owner in owners:
         if "interfaces" not in owner:
@@ -238,14 +246,14 @@ def _reconcile_interface_members(
         reconciled = []
         for interface_name in owner["interfaces"]:
             if interface_name in known_interfaces or (
-                interface_name == "vlan" and "vlan" not in normalized_bare_interfaces
+                interface_name == "vlan" and interface_name not in bare_parent_aliases
             ):
                 reconciled.append(interface_name)
                 continue
 
             object_path = f"{object_path_prefix}/{owner_name}"
-            if interface_name in normalized_bare_interfaces:
-                normalized_name = f"{interface_name}.1"
+            if interface_name in bare_parent_aliases:
+                normalized_name = bare_parent_aliases[interface_name]
                 reconciled.append(normalized_name)
                 warnings.append({
                     "severity": "info",
@@ -419,32 +427,26 @@ def build_export(
         for interface_group in interface_groups
         for interface in interface_group
     }
-    normalized_bare_interfaces = set()
-    if any(note.startswith("Bare 'loopback' parent interface") for note in loopback_notes):
-        normalized_bare_interfaces.add("loopback")
-    if any(note.startswith("Bare 'tunnel' parent interface") for note in tunnel_notes):
-        normalized_bare_interfaces.add("tunnel")
-    if any(note.startswith("Bare 'vlan' parent interface") for note in vlan_notes):
-        normalized_bare_interfaces.add("vlan")
+    bare_parent_aliases = bare_parent_interface_aliases(network_root)
 
     warnings.extend(_reconcile_interface_members(
         zones,
         known_interfaces,
-        normalized_bare_interfaces,
+        bare_parent_aliases,
         "zone",
         "zones",
     ))
     warnings.extend(_reconcile_interface_members(
         virtual_routers,
         known_interfaces,
-        normalized_bare_interfaces,
+        bare_parent_aliases,
         "virtual router",
         "network/virtual_routers",
     ))
     warnings.extend(_reconcile_interface_members(
         vlan_objects,
         known_interfaces,
-        normalized_bare_interfaces,
+        bare_parent_aliases,
         "vlan",
         "network/vlans",
     ))
@@ -460,7 +462,7 @@ def build_export(
         warnings.extend(_reconcile_interface_members(
             [probe],
             known_interfaces,
-            normalized_bare_interfaces,
+            bare_parent_aliases,
             "vlan object",
             "network/vlans",
         ))

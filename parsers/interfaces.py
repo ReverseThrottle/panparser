@@ -2,7 +2,7 @@ from __future__ import annotations
 from xml.etree.ElementTree import Element
 from rich.table import Table
 from rich import box
-from ._helpers import grep_row
+from ._helpers import _has_bare_parent_config, grep_row
 
 
 def render_interfaces(network_root: Element | None, console, grep: str | None = None) -> None:
@@ -45,11 +45,11 @@ def render_interfaces(network_root: Element | None, console, grep: str | None = 
         container = iface_root.find(itype)
         if container is None:
             continue
-        unit_names = {e.get("name", "") for e in container.findall("units/entry")}
-        parent_ip = _get_first_ip(container)
-        parent_mgmt = container.findtext("interface-management-profile")
-        if (parent_ip or parent_mgmt) and f"{bare_name}.1" not in unit_names:
-            rows.append((bare_name, itype_label, parent_ip or "", "", [], ""))
+        if _has_bare_parent_config(container):
+            parent_ip = _get_first_ip(container)
+            comment = container.findtext("comment") or ""
+            rows.append((bare_name, itype_label,
+                         parent_ip or "", "", [], comment))
         for entry in container.findall("units/entry"):
             name = entry.get("name", "")
             ip, mode, subs = _extract_iface_detail(entry)
