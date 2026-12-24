@@ -1387,6 +1387,8 @@ def export_decryption_rules(vsys_root) -> list[dict]:
         profile = rule.findtext("profile") or ""
         desc = rule.findtext("description") or ""
         log_setting = rule.findtext("log-setting") or ""
+        log_fail = rule.findtext("log-fail")
+        log_success = rule.findtext("log-success")
         disabled = rule.findtext("disabled") == "yes"
         tags = get_members(rule, "tag/member")
 
@@ -1431,6 +1433,10 @@ def export_decryption_rules(vsys_root) -> list[dict]:
             d["description"] = desc
         if log_setting and log_setting != "Panorama":
             d["log_setting"] = log_setting
+        if log_fail is not None:
+            d["log_fail"] = log_fail.strip().lower() == "yes"
+        if log_success is not None:
+            d["log_success"] = log_success.strip().lower() == "yes"
         out.append(d)
     return out
 
