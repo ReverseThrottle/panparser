@@ -23,7 +23,7 @@ class TestExportPbfRules:
     def test_full_forward_rule(self):
         root = vsys_root(_rules("""
         <entry name="pbf-isp2">
-          <from><member>trust</member><member>dmz</member></from>
+          <from><zone><member>trust</member><member>dmz</member></zone></from>
           <source><member>10.10.0.0/16</member></source>
           <destination><member>any</member></destination>
           <application><member>web-browsing</member></application>
@@ -81,6 +81,12 @@ class TestExportPbfRules:
             "source": ["any"], "destination": ["any"],
             "application": ["any"], "service": ["any"],
         }]
+
+    def test_legacy_flat_from_member_fallback(self):
+        root = vsys_root(_rules(
+            '<entry name="flat"><from><member>trust</member><member>dmz</member></from></entry>'
+        ))
+        assert export_pbf_rules(root)[0]["from_"] == {"zone": ["trust", "dmz"]}
 
     def test_document_order_preserved(self):
         root = vsys_root(_rules('<entry name="z-pbf"/><entry name="a-pbf"/>'))

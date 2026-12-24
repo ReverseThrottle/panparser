@@ -10,6 +10,7 @@ from parsers._helpers import (
     bare_parent_interface_aliases,
     iter_entries,
     get_members,
+    get_zone_members,
     find_first,
 )
 
@@ -1538,7 +1539,7 @@ def export_pbf_rules(vsys_root) -> list[dict]:
         return out
     for rule in container.findall("entry"):
         name = rule.get("name", "")
-        src_zones = get_members(rule, "from/member")
+        src_zones = get_zone_members(rule, "from")
         src_addrs = get_members(rule, "source/member")
         dst_addrs = get_members(rule, "destination/member")
         apps = get_members(rule, "application/member")

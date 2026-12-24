@@ -46,6 +46,17 @@ def get_members(el: Element, path: str) -> list[str]:
     return [m.text or "" for m in el.findall(path)]
 
 
+def get_zone_members(el: Element, side: str) -> list[str]:
+    """Return zone members from a rule's ``<side><zone><member>`` block.
+
+    PAN-OS nests zones under ``<from><zone><member>`` (and ``<to>``) for PBF
+    and DoS rules; earlier synthetic fixtures used the flat
+    ``<side><member>`` shape. Prefer the nested PAN-OS path and fall back to
+    the flat path so exporter and viewers read both shapes identically (#159).
+    """
+    return get_members(el, f"{side}/zone/member") or get_members(el, f"{side}/member")
+
+
 def fmt_any(value: str) -> str:
     """Render 'any' in a distinct style."""
     if value.strip() == "any":

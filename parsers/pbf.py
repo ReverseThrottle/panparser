@@ -2,7 +2,7 @@ from __future__ import annotations
 from xml.etree.ElementTree import Element
 from rich.table import Table
 from rich import box
-from ._helpers import grep_row, get_members, fmt_any, fmt_members, find_first
+from ._helpers import grep_row, get_members, get_zone_members, fmt_any, fmt_members, find_first
 
 
 def render_pbf_rules(vsys_root: Element | None, console, grep=None) -> None:
@@ -32,7 +32,7 @@ def render_pbf_rules(vsys_root: Element | None, console, grep=None) -> None:
     for i, rule in enumerate(container.findall("entry"), 1):
         name = rule.get("name", "")
         disabled = rule.findtext("disabled") == "yes"
-        from_zone = fmt_members(get_members(rule, "from/zone/member"))
+        from_zone = fmt_members(get_zone_members(rule, "from"))
         src_addr = fmt_members(get_members(rule, "source/member"))
         dst_addr = fmt_members(get_members(rule, "destination/member"))
         app = fmt_members(get_members(rule, "application/member"))
