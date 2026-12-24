@@ -310,6 +310,14 @@ any encrypted SMTP auth password. pan-scm-sdk 0.14.0 has no EmailServerProfile m
 them into — the export emits a runtime migration warning when email server profiles are
 present, and the profiles must be recreated manually in SCM after migration if needed.
 
+### IPv6 BGP Redistribution Profiles
+
+PAN-OS `<redist-profile-ipv6>` entries are exported under `bgp.redist_profiles_ipv6` on each
+virtual router for reference only; IPv4 profiles stay in `bgp.redist_profiles`. pan-scm-sdk
+0.14.0 models `BgpRedistributionProfile` with an IPv4 container only, so the export emits a
+runtime migration warning naming the IPv6 redist rules that depend on these profiles, and the
+profiles must be recreated manually in SCM after migration.
+
 ---
 
 ## Development / Running the tests
@@ -342,6 +350,9 @@ python -m pytest tests/ -rs
 
 ```
 panparser/
+├── .github/
+│   └── workflows/
+│       └── tests.yml     # CI: test matrix (Python 3.10–3.14) + dependency floors
 ├── panparser.py          # CLI entry point — viewer + exporter modes
 ├── tui.py                # Interactive TUI (Textual)
 ├── requirements.txt      # Runtime dependencies (rich, textual)
@@ -389,6 +400,7 @@ panparser/
 │   └── zones.py
 ├── tests/                # pytest regression suite
 ├── .gitignore
+├── LICENSE               # MIT + NO CLAUDE License (MITNC-1.0)
 └── README.md
 ```
 
@@ -400,3 +412,10 @@ panparser/
 - Tested against PAN-OS 10.x and 11.x config exports.
 - Multi-vsys firewalls: use `--vsys` to target a specific vsys (default: `vsys1`). An unknown vsys name is an error listing the available vsys names — it never silently falls back to another vsys.
 - Both vsys-scoped and `<shared>`-scoped objects are parsed by default (`--no-shared` to skip shared).
+
+---
+
+## License
+
+Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) — SPDX identifier
+`LicenseRef-MITNC-1.0`. See [LICENSE](LICENSE) for the full terms.

@@ -338,6 +338,8 @@ def export_security_rules(vsys_root) -> list[dict]:
         tags = get_members(rule, "tag/member")
         desc = rule.findtext("description") or ""
         log_setting = rule.findtext("log-setting") or ""
+        log_start = rule.findtext("log-start")
+        log_end = rule.findtext("log-end")
         negate_src = rule.findtext("negate-source") == "yes"
         negate_dst = rule.findtext("negate-destination") == "yes"
         profile_setting = _extract_profile_setting(rule)
@@ -365,6 +367,10 @@ def export_security_rules(vsys_root) -> list[dict]:
             d["description"] = desc
         if log_setting:
             d["log_setting"] = log_setting
+        if log_start is not None:
+            d["log_start"] = log_start == "yes"
+        if log_end is not None:
+            d["log_end"] = log_end == "yes"
         if negate_src:
             d["negate_source"] = True
         if negate_dst:
@@ -1415,6 +1421,8 @@ def export_decryption_rules(vsys_root) -> list[dict]:
         profile = rule.findtext("profile") or ""
         desc = rule.findtext("description") or ""
         log_setting = rule.findtext("log-setting") or ""
+        log_fail = rule.findtext("log-fail")
+        log_success = rule.findtext("log-success")
         disabled = rule.findtext("disabled") == "yes"
         tags = get_members(rule, "tag/member")
 
@@ -1459,6 +1467,10 @@ def export_decryption_rules(vsys_root) -> list[dict]:
             d["description"] = desc
         if log_setting and log_setting != "Panorama":
             d["log_setting"] = log_setting
+        if log_fail is not None:
+            d["log_fail"] = log_fail.strip().lower() == "yes"
+        if log_success is not None:
+            d["log_success"] = log_success.strip().lower() == "yes"
         out.append(d)
     return out
 

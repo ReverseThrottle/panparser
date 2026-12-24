@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
+import pytest
+
 from export.objects import export_decryption_rules
 
 
@@ -115,6 +117,37 @@ class TestExportDecryptionRules:
         xml = _rules('<entry name="off"><disabled>yes</disabled></entry>')
         rule = export_decryption_rules(_vsys(xml))[0]
         assert rule["disabled"] is True
+
+    @pytest.mark.parametrize(
+        ("tag", "key", "other_key"),
+        [
+            ("log-fail", "log_fail", "log_success"),
+            ("log-success", "log_success", "log_fail"),
+        ],
+    )
+    @pytest.mark.parametrize(("value", "expected"), [("yes", True), ("no", False)])
+    def test_log_flag_emits_boolean(self, tag, key, other_key, value, expected):
+        xml = _rules(f'<entry name="log-rule"><{tag}>{value}</{tag}></entry>')
+        rule = export_decryption_rules(_vsys(xml))[0]
+        assert rule[key] is expected
+        assert other_key not in rule
+
+    @pytest.mark.parametrize(
+        ("present_tag", "present_key", "absent_key"),
+        [
+            ("log-fail", "log_fail", "log_success"),
+            ("log-success", "log_success", "log_fail"),
+        ],
+    )
+    def test_log_flag_absent_omits_key(self, present_tag, present_key, absent_key):
+        xml = _rules(
+            f'<entry name="one"><{present_tag}>yes</{present_tag}></entry>'
+            '<entry name="none"><description>plain</description></entry>'
+        )
+        one, none = export_decryption_rules(_vsys(xml))
+        assert one[present_key] is True
+        assert absent_key not in one
+        assert absent_key not in none
 
     def test_panorama_log_setting_suppressed(self):
         """log-setting 'Panorama' is the PAN-OS default forwarding shorthand
