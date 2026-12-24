@@ -959,6 +959,43 @@ def _extract_nexthop_export(route: Element) -> tuple[str, str | None]:
     return "none", None
 
 
+def _parse_redist_profiles(vr_entry: Element, container_path: str) -> list[dict]:
+    """Extract VR redist-profile entries for the given PAN-OS container."""
+    container = vr_entry.find(container_path)
+    if container is None:
+        return []
+
+    profiles = []
+    for rp in container.findall("entry"):
+        action_el = rp.find("action")
+        if action_el is None:
+            action = "redist"
+        else:
+            action_child = next(iter(action_el), None)
+            if action_child is not None:
+                action = action_child.tag
+            else:
+                action = (action_el.text or "").strip() or "redist"
+
+        filter_el = rp.find("filter")
+        filter_types = (
+            get_members(filter_el, "type/member") if filter_el is not None else []
+        )
+        filter_destinations = (
+            get_members(filter_el, "destination/member")
+            if filter_el is not None else []
+        )
+
+        profiles.append({
+            "name": rp.get("name", ""),
+            "priority": int(rp.findtext("priority") or 0),
+            "action": action,
+            "filter_types": filter_types,
+            "filter_destinations": filter_destinations,
+        })
+    return profiles
+
+
 def _get_bgp_export(vr_entry: Element, notes: list[str]) -> dict:
     """Extract BGP configuration from a VR entry as an SCM-shaped dict."""
     bgp_el = vr_entry.find("protocol/bgp")
@@ -972,6 +1009,7 @@ def _get_bgp_export(vr_entry: Element, notes: list[str]) -> dict:
         "peer_groups": [],
         "redist_rules": [],
         "redist_profiles": [],
+        "redist_profiles_ipv6": [],
     }
     if bgp_el is None:
         return base
@@ -1048,34 +1086,38 @@ def _get_bgp_export(vr_entry: Element, notes: list[str]) -> dict:
                 "metric": rr.findtext("metric") or "",
             })
 
-    # VR-level redistribution profiles — must become separate SCM objects
-    rp_container = vr_entry.find("protocol/redist-profile")
-    if rp_container is not None:
-        for rp in rp_container.findall("entry"):
-            rp_name = rp.get("name", "")
-            action_el = rp.find("action")
-            action = (
-                next((c.tag for c in action_el), "redist")
-                if action_el is not None else "redist"
-            )
-            filter_el = rp.find("filter")
-            filter_types = []
-            filter_destinations = []
-            if filter_el is not None:
-                filter_types = get_members(filter_el, "type/member")
-                filter_destinations = get_members(filter_el, "destination/member")
+    # VR-level redistribution profiles — IPv4 profiles must become separate
+    # SCM objects. IPv6 profiles have no SCM representation at the pinned
+    # pan-scm-sdk==0.14.0 (BgpRedistributionProfile is IPv4-only and rejects
+    # extra fields), so keep them in the sibling redist_profiles_ipv6 field
+    # for reference only and warn, naming dependent IPv6 redist rules (#141).
+    ipv4_profiles = _parse_redist_profiles(vr_entry, "protocol/redist-profile")
+    base["redist_profiles"].extend(ipv4_profiles)
+    for rp in ipv4_profiles:
+        notes.append(
+            f"bgp redist-profile '{rp['name']}': must be created as a separate "
+            f"bgp_redistribution_profile object in SCM — cannot be migrated inline"
+        )
 
-            base["redist_profiles"].append({
-                "name": rp_name,
-                "priority": int(rp.findtext("priority") or 0),
-                "action": action,
-                "filter_types": filter_types,
-                "filter_destinations": filter_destinations,
-            })
-            notes.append(
-                f"bgp redist-profile '{rp_name}': must be created as a separate "
-                f"bgp_redistribution_profile object in SCM — cannot be migrated inline"
+    ipv6_profiles = _parse_redist_profiles(vr_entry, "protocol/redist-profile-ipv6")
+    base["redist_profiles_ipv6"].extend(ipv6_profiles)
+    ipv6_rule_names = {
+        rule["name"] for rule in base["redist_rules"]
+        if rule["address_family_identifier"] == "ipv6"
+    }
+    for rp in ipv6_profiles:
+        note = (
+            f"bgp redist-profile-ipv6 '{rp['name']}': no SCM representation "
+            f"(pinned pan-scm-sdk BgpRedistributionProfile accepts IPv4 only) — "
+            f"exported in bgp.redist_profiles_ipv6 for reference only; "
+            f"recreate manually"
+        )
+        if rp["name"] in ipv6_rule_names:
+            note += (
+                f" (IPv6 redist rule '{rp['name']}' depends on it and cannot "
+                f"be migrated to SCM)"
             )
+        notes.append(note)
 
     return base
 
