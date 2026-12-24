@@ -549,6 +549,40 @@ tests/viewer_harness.py expectations.
                     <translated-address>10.1.1.50</translated-address>
                   </destination-translation>
                 </entry>
+                <entry name="nat-dynamic-dst">
+                  <from><member>untrust</member></from>
+                  <to><member>untrust</member></to>
+                  <source><member>any</member></source>
+                  <destination><member>any</member></destination>
+                  <dynamic-destination-translation>
+                    <translated-address>10.1.1.60</translated-address>
+                    <translated-port>9443</translated-port>
+                  </dynamic-destination-translation>
+                </entry>
+                <entry name="nat-src-dynamic-dst">
+                  <from><member>trust</member></from>
+                  <to><member>untrust</member></to>
+                  <source><member>any</member></source>
+                  <destination><member>any</member></destination>
+                  <source-translation>
+                    <static-ip><translated-address>10.1.1.20</translated-address></static-ip>
+                  </source-translation>
+                  <dynamic-destination-translation>
+                    <translated-address>10.1.1.70</translated-address>
+                  </dynamic-destination-translation>
+                </entry>
+                <entry name="nat-both-dst">
+                  <from><member>untrust</member></from>
+                  <to><member>untrust</member></to>
+                  <source><member>any</member></source>
+                  <destination><member>any</member></destination>
+                  <destination-translation>
+                    <translated-address>10.1.1.50</translated-address>
+                  </destination-translation>
+                  <dynamic-destination-translation>
+                    <translated-address>10.1.1.99</translated-address>
+                  </dynamic-destination-translation>
+                </entry>
                 <entry name="nat-none">
                   <from><member>trust</member></from>
                   <to><member>untrust</member></to>
