@@ -416,7 +416,15 @@ def _extract_source_translation(rule: Element) -> dict | None:
 
 
 def _extract_destination_translation(rule: Element) -> dict | None:
-    dst_nat = rule.find("destination-translation")
+    # PAN-OS emits destination translation in one of two sibling containers:
+    # the static <destination-translation> or the dynamic
+    # <dynamic-destination-translation> (issue #150). Both carry the same
+    # <translated-address>/<translated-port> children and map to the same SCM
+    # DestinationTranslation shape. find_first selects by presence, so the
+    # static container wins on a (schema-invalid) rule carrying both.
+    dst_nat = find_first(
+        rule, "destination-translation", "dynamic-destination-translation",
+    )
     if dst_nat is None:
         return None
     d: dict = {}

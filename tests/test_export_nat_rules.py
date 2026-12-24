@@ -2,7 +2,8 @@
 
 Covers source translation (dynamic-ip-and-port via interface-address or
 translated-address pool, dynamic-ip, static-ip with/without bi-directional)
-and destination translation (address and/or port), plus rule defaults.
+and destination translation (static <destination-translation> and dynamic
+<dynamic-destination-translation>, address and/or port), plus rule defaults.
 """
 from __future__ import annotations
 
@@ -192,6 +193,33 @@ class TestExportNatRules:
         rule = export_nat_rules(_vsys(_rule("<destination-translation/>")))[0]
         assert "destination_translation" not in rule
 
+    def test_destination_translation_dynamic_only(self):
+        """<dynamic-destination-translation> (#150) exports like the static form."""
+        inner = """
+        <dynamic-destination-translation>
+          <translated-address>10.25.36.72</translated-address>
+        </dynamic-destination-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner)))[0]
+        assert rule["destination_translation"] == {"translated_address": "10.25.36.72"}
+
+    def test_empty_dynamic_destination_translation_omitted(self):
+        rule = export_nat_rules(_vsys(_rule("<dynamic-destination-translation/>")))[0]
+        assert "destination_translation" not in rule
+
+    def test_static_destination_translation_wins_over_dynamic(self):
+        """Precedence contract: <destination-translation> wins if both exist."""
+        inner = """
+        <destination-translation>
+          <translated-address>10.1.2.3</translated-address>
+        </destination-translation>
+        <dynamic-destination-translation>
+          <translated-address>10.25.36.72</translated-address>
+        </dynamic-destination-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner)))[0]
+        assert rule["destination_translation"] == {"translated_address": "10.1.2.3"}
+
     def test_combined_source_and_destination_translation(self):
         inner = """
         <source-translation>
@@ -220,3 +248,47 @@ class TestExportNatRules:
         """
         out = export_nat_rules(_vsys(xml))
         assert [r["name"] for r in out] == ["legacy-nat"]
+
+    def test_build_export_uturn_owl_allin1_dynamic_destination_translation(self):
+        """End-to-end wiring: build_export surfaces the dynamic destination NAT translation (#150).
+
+        Synthetic equivalent of the real rule UTURN_OWL_Allin1, which carries
+        only <dynamic-destination-translation> alongside a DIPP source
+        translation.
+        """
+        from export.writer import build_export
+
+        root = ET.fromstring("<config version='11.0.0'/>")
+        vsys = _vsys(_rule("""
+            <source-translation>
+              <dynamic-ip-and-port>
+                <interface-address>
+                  <ip>137.229.252.163/29</ip>
+                  <interface>ethernet1/5.4077</interface>
+                </interface-address>
+              </dynamic-ip-and-port>
+            </source-translation>
+            <dynamic-destination-translation>
+              <translated-address>10.25.36.72</translated-address>
+            </dynamic-destination-translation>
+            <to><member>Untrust</member></to>
+            <from><member>Staff</member><member>Student</member></from>
+            <source><member>any</member></source>
+            <destination><member>OWL_AllIn1</member></destination>
+            <service>any</service>
+            <description>SR 301267</description>
+            <tag><member>OWL</member></tag>
+            <group-tag>OWL</group-tag>
+        """, name="UTURN_OWL_Allin1"))
+        data = build_export(root, vsys, None, None, "x.xml", "vsys1")
+        rule = data["policy"]["nat_rules"][0]
+        assert rule["name"] == "UTURN_OWL_Allin1"
+        assert rule["destination_translation"] == {"translated_address": "10.25.36.72"}
+        assert rule["source_translation"] == {
+            "dynamic_ip_and_port": {
+                "interface_address": {
+                    "interface": "ethernet1/5.4077",
+                    "ip": "137.229.252.163/29",
+                },
+            },
+        }
