@@ -342,6 +342,9 @@ python -m pytest tests/ -rs
 
 ```
 panparser/
+├── .github/
+│   └── workflows/
+│       └── tests.yml     # CI: test matrix (Python 3.10–3.14) + dependency floors
 ├── panparser.py          # CLI entry point — viewer + exporter modes
 ├── tui.py                # Interactive TUI (Textual)
 ├── requirements.txt      # Runtime dependencies (rich, textual)
@@ -389,6 +392,7 @@ panparser/
 │   └── zones.py
 ├── tests/                # pytest regression suite
 ├── .gitignore
+├── LICENSE               # MIT + NO CLAUDE License (MITNC-1.0)
 └── README.md
 ```
 
@@ -400,3 +404,10 @@ panparser/
 - Tested against PAN-OS 10.x and 11.x config exports.
 - Multi-vsys firewalls: use `--vsys` to target a specific vsys (default: `vsys1`). An unknown vsys name is an error listing the available vsys names — it never silently falls back to another vsys.
 - Both vsys-scoped and `<shared>`-scoped objects are parsed by default (`--no-shared` to skip shared).
+
+---
+
+## License
+
+Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) — SPDX identifier
+`LicenseRef-MITNC-1.0`. See [LICENSE](LICENSE) for the full terms.
