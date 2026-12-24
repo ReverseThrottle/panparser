@@ -820,7 +820,8 @@ def export_tunnel_interfaces(network_root: Element | None) -> tuple[list[dict], 
 
     Also detects the bare 'tunnel' parent when it carries IPs or a management
     profile directly. Exports it under the deterministic next-free 'tunnel.N'
-    name and emits a migration note naming the rename.
+    name (without interface_management_profile, matching numbered tunnel.N
+    units) and emits a migration note naming the rename.
     """
     if network_root is None:
         return [], []
@@ -833,15 +834,12 @@ def export_tunnel_interfaces(network_root: Element | None) -> tuple[list[dict], 
 
     units = tun_root.find("units")
     parent_ips = [e.get("name", "") for e in tun_root.findall("ip/entry") if e.get("name")]
-    parent_mgmt = tun_root.findtext("interface-management-profile")
     parent_comment = tun_root.findtext("comment")
     exported_name = bare_parent_interface_aliases(network_root).get("tunnel")
     if exported_name:
         d: dict = {"name": exported_name}
         if parent_comment:
             d["comment"] = parent_comment
-        if parent_mgmt:
-            d["interface_management_profile"] = parent_mgmt
         if parent_ips:
             d["ip"] = [{"name": ip} for ip in parent_ips]
         out.append(d)
@@ -849,13 +847,10 @@ def export_tunnel_interfaces(network_root: Element | None) -> tuple[list[dict], 
             f"collision with existing 'tunnel.1'; deterministic next-free unit number assigned. "
             if exported_name != "tunnel.1" else ""
         )
-        carried = (
-            "IPs and management profile carried over."
-            if parent_mgmt else "IPs carried over."
-        )
+        carried = "IPs carried over. " if parent_ips else ""
         notes.append(
             f"Bare 'tunnel' parent interface (no unit number) normalized to '{exported_name}' "
-            f"— {collision}{carried} Verify unit assignment in SCM."
+            f"— {collision}{carried}Verify unit assignment in SCM."
         )
 
     if units is not None:

@@ -3,7 +3,8 @@
 SCM has no bare loopback/tunnel/vlan variable. When a bare parent carries its
 own IPs/management profile AND a '<bare>.1' unit already exists, the parent
 must be exported under a deterministic next-free '<bare>.N' name, references
-must be rewritten to that name, and the viewer/getter must show the same name.
+must be rewritten to that name, and the viewer/getter must keep showing the
+raw PAN-OS bare name alongside '<bare>.1'.
 """
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ def test_tunnel_bare_parent_collision_uses_next_free_name():
         "<interface-management-profile>tun-mgmt</interface-management-profile>"
         "<ip><entry name='10.0.0.1/32'/><entry name='2001:db8::1/128'/></ip>"
         "<units><entry name='tunnel.1'>"
+        "<interface-management-profile>unit-mgmt</interface-management-profile>"
         "<ip><entry name='10.0.0.2/32'/></ip>"
         "</entry></units>"
         "</tunnel></interface></network>"
@@ -47,7 +49,6 @@ def test_tunnel_bare_parent_collision_uses_next_free_name():
         {
             "name": "tunnel.2",
             "comment": "GRT tunnel",
-            "interface_management_profile": "tun-mgmt",
             "ip": [{"name": "10.0.0.1/32"}, {"name": "2001:db8::1/128"}],
         },
         {"name": "tunnel.1", "ip": [{"name": "10.0.0.2/32"}]},
@@ -55,6 +56,39 @@ def test_tunnel_bare_parent_collision_uses_next_free_name():
     assert len(notes) == 1
     assert "normalized to 'tunnel.2'" in notes[0]
     assert "collision with existing 'tunnel.1'" in notes[0]
+    assert "management profile" not in notes[0]
+
+
+def test_tunnel_bare_parent_mgmt_only_omits_ips_carried_over_note():
+    net_no_collision = ET.fromstring(
+        "<network><interface><tunnel>"
+        "<interface-management-profile>allow-ping</interface-management-profile>"
+        "</tunnel></interface></network>"
+    )
+    items, notes = export_tunnel_interfaces(net_no_collision)
+    assert items == [{"name": "tunnel.1"}]
+    assert "interface_management_profile" not in items[0]
+    assert notes == [
+        "Bare 'tunnel' parent interface (no unit number) normalized to 'tunnel.1' "
+        "— Verify unit assignment in SCM."
+    ]
+    assert "IPs carried over" not in notes[0]
+
+    net_collision = ET.fromstring(
+        "<network><interface><tunnel>"
+        "<interface-management-profile>allow-ping</interface-management-profile>"
+        "<units><entry name='tunnel.1'>"
+        "<ip><entry name='10.0.0.1/30'/></ip>"
+        "</entry></units>"
+        "</tunnel></interface></network>"
+    )
+    items_col, notes_col = export_tunnel_interfaces(net_collision)
+    by_name = {i["name"]: i for i in items_col}
+    assert by_name["tunnel.2"] == {"name": "tunnel.2"}
+    assert "interface_management_profile" not in by_name["tunnel.2"]
+    assert len(notes_col) == 1
+    assert "collision with existing 'tunnel.1'" in notes_col[0]
+    assert "IPs carried over" not in notes_col[0]
 
 
 def test_vlan_bare_parent_collision_uses_next_free_name():
@@ -175,7 +209,7 @@ def test_loopback_bare_parent_keeps_ips_vr_and_routing_references():
     )
 
 
-def test_viewer_and_getter_show_collision_alias():
+def test_viewer_and_getter_show_raw_bare_parent_alongside_unit_1():
     network = ET.fromstring(
         "<network><interface><loopback>"
         "<comment>Loopback0 GRT</comment>"
@@ -188,10 +222,92 @@ def test_viewer_and_getter_show_collision_alias():
     )
     rows = get_interfaces(network)
     assert rows == [
+        ("loopback", "loopback", "10.255.255.1/32", "", "Loopback0 GRT"),
         ("loopback.1", "loopback", "10.255.255.2/32", "", ""),
-        ("loopback.2", "loopback", "10.255.255.1/32", "", "Loopback0 GRT"),
     ]
     rendered = render_text(render_interfaces, network)
+    assert "loopback" in rendered
     assert "loopback.1" in rendered
-    assert "loopback.2" in rendered
+    assert "loopback.2" not in rendered
     assert "Loopback0 GRT" in rendered
+
+
+def test_unit_1_without_bare_parent_config_does_not_synthesize_unit_2_and_drops_stale_members():
+    network_xml = """
+    <interface>
+      <loopback>
+        <comment>parent comment only</comment>
+        <units>
+          <entry name="loopback.1">
+            <ip><entry name="10.255.255.1/32"/></ip>
+          </entry>
+        </units>
+      </loopback>
+      <tunnel>
+        <units>
+          <entry name="tunnel.1">
+            <ip><entry name="10.0.0.1/30"/></ip>
+          </entry>
+        </units>
+      </tunnel>
+      <vlan>
+        <units>
+          <entry name="vlan.1">
+            <ip><entry name="10.10.10.1/24"/></ip>
+          </entry>
+        </units>
+      </vlan>
+    </interface>
+    <virtual-router>
+      <entry name="GRT">
+        <interface>
+          <member>loopback</member>
+          <member>loopback.1</member>
+          <member>tunnel</member>
+          <member>tunnel.1</member>
+        </interface>
+      </entry>
+    </virtual-router>
+    """
+    vsys_xml = """
+    <zone><entry name="trust">
+      <network><layer3>
+        <member>loopback</member>
+        <member>loopback.1</member>
+        <member>tunnel</member>
+        <member>tunnel.1</member>
+      </layer3></network>
+    </entry></zone>
+    """
+
+    data = _build_export(vsys_xml, network_xml)
+
+    assert data["network"]["interfaces"]["loopback"] == [
+        {"name": "loopback.1", "ip": [{"name": "10.255.255.1/32"}]},
+    ]
+    assert data["network"]["interfaces"]["tunnel"] == [
+        {"name": "tunnel.1", "ip": [{"name": "10.0.0.1/30"}]},
+    ]
+    assert data["network"]["interfaces"]["vlan"] == [
+        {"name": "vlan.1", "ip": [{"name": "10.10.10.1/24"}]},
+    ]
+    assert data["zones"][0]["interfaces"] == ["loopback.1", "tunnel.1"]
+    assert data["network"]["virtual_routers"][0]["interfaces"] == [
+        "loopback.1",
+        "tunnel.1",
+    ]
+
+    drop_warnings = [
+        w for w in data["migration_warnings"]
+        if "Dropped bare parent" in w["message"]
+    ]
+    assert len(drop_warnings) == 4
+    assert {w["object_path"] for w in drop_warnings} == {
+        "zones/trust",
+        "network/virtual_routers/GRT",
+    }
+    assert not any(
+        "normalized to" in w["message"]
+        or "Rewrote normalized bare parent" in w["message"]
+        for w in data["migration_warnings"]
+    )

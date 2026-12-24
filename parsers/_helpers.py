@@ -96,9 +96,10 @@ def _has_bare_parent_config(container: Element) -> bool:
 def bare_parent_interface_aliases(network_root: Element | None) -> dict[str, str]:
     """Map bare parent names exported under a distinct name to that name.
 
-    Every bare-parent consumer (exporters, export reconciliation, viewer and
-    TUI getter) uses this helper so they all agree on the deterministic
-    '<bare>.N' choice when '<bare>.1' is already occupied by a unit.
+    Every bare-parent export consumer (interface exporters, export
+    reconciliation, and VR export) uses this helper so they all agree on the
+    deterministic '<bare>.N' choice when '<bare>.1' is already occupied by a
+    unit. Viewer and TUI getters intentionally keep raw PAN-OS bare names.
     """
     if network_root is None:
         return {}

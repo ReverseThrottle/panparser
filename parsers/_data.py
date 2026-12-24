@@ -2,6 +2,7 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
 from ._helpers import (
+    _has_bare_parent_config,
     bare_parent_interface_aliases,
     iter_entries,
     get_members,
@@ -162,9 +163,7 @@ def get_interfaces(network_root) -> list[tuple]:
             rows.append((name, label, ip_or_mode, "; ".join(subs), comment))
 
     # Loopback, tunnel, vlan: named entries are under <units/entry>;
-    # bare parent may also carry IPs/management profile directly and is
-    # displayed under the same distinct name the exporter assigns it.
-    bare_aliases = bare_parent_interface_aliases(network_root)
+    # bare parent may also carry IPs/management profile directly.
     for itype, label, bare_name in (
         ("loopback", "loopback", "loopback"),
         ("tunnel",   "tunnel",   "tunnel"),
@@ -173,10 +172,10 @@ def get_interfaces(network_root) -> list[tuple]:
         container = iface_root.find(itype)
         if container is None:
             continue
-        if bare_name in bare_aliases:
+        if _has_bare_parent_config(container):
             parent_ip = _get_first_ip(container)
             comment = container.findtext("comment") or ""
-            rows.append((bare_aliases[bare_name], label, parent_ip or "", "", comment))
+            rows.append((bare_name, label, parent_ip or "", "", comment))
         for entry in container.findall("units/entry"):
             name = entry.get("name", "")
             ip, mode, subs = _extract_iface_detail(entry)

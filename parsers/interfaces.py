@@ -2,7 +2,7 @@ from __future__ import annotations
 from xml.etree.ElementTree import Element
 from rich.table import Table
 from rich import box
-from ._helpers import bare_parent_interface_aliases, grep_row
+from ._helpers import _has_bare_parent_config, grep_row
 
 
 def render_interfaces(network_root: Element | None, console, grep: str | None = None) -> None:
@@ -36,9 +36,7 @@ def render_interfaces(network_root: Element | None, console, grep: str | None = 
             rows.append((name, itype_label, ip, mode, subs, comment))
 
     # Loopback, tunnel, vlan: named entries are under <units/entry>;
-    # bare parent may also carry IPs/management profile directly and is
-    # rendered under the same distinct name the exporter assigns it.
-    bare_aliases = bare_parent_interface_aliases(network_root)
+    # bare parent may also carry IPs/management profile directly.
     for itype, itype_label, bare_name in (
         ("loopback", "loopback", "loopback"),
         ("tunnel",   "tunnel",   "tunnel"),
@@ -47,10 +45,10 @@ def render_interfaces(network_root: Element | None, console, grep: str | None = 
         container = iface_root.find(itype)
         if container is None:
             continue
-        if bare_name in bare_aliases:
+        if _has_bare_parent_config(container):
             parent_ip = _get_first_ip(container)
             comment = container.findtext("comment") or ""
-            rows.append((bare_aliases[bare_name], itype_label,
+            rows.append((bare_name, itype_label,
                          parent_ip or "", "", [], comment))
         for entry in container.findall("units/entry"):
             name = entry.get("name", "")
