@@ -502,6 +502,15 @@ def build_export(
                     "message": note,
                 })
 
+    # Surface NAT rule content SCM cannot represent (issue #151).
+    for nat_rule in nat_rules:
+        for note in nat_rule.get("_migration_notes", []):
+            warnings.append({
+                "severity": "warn",
+                "object_path": f"policy/nat_rules/{nat_rule['name']}",
+                "message": note,
+            })
+
     custom_applications     = export_custom_applications(vsys_root, shared_root)
     application_filters     = export_application_filters(vsys_root, shared_root)
     schedules               = export_schedules(vsys_root, shared_root)
