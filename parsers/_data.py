@@ -6,6 +6,7 @@ from ._helpers import (
     bare_parent_interface_aliases,
     iter_entries,
     get_members,
+    get_zone_members,
     find_first,
 )
 
@@ -473,7 +474,7 @@ def get_pbf_rules(vsys_root) -> list[tuple]:
     for i, rule in enumerate(container.findall("entry"), 1):
         name = rule.get("name", "")
         disabled = rule.findtext("disabled") == "yes"
-        from_zone = ", ".join(get_members(rule, "from/zone/member"))
+        from_zone = ", ".join(get_zone_members(rule, "from"))
         src_addr = ", ".join(get_members(rule, "source/member"))
         dst_addr = ", ".join(get_members(rule, "destination/member"))
         app = ", ".join(get_members(rule, "application/member"))

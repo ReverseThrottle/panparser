@@ -469,6 +469,16 @@ def test_decryption_pbf_app_override_auth_qos_rules(roots):
     assert qos["qos-rule-noaction"][8:10] == ("", "")
 
 
+def test_pbf_flat_from_member_fallback():
+    """Legacy flat <from><member> fixtures still resolve source zones (#159)."""
+    vsys = ET.fromstring(
+        "<vsys><rulebase><pbf><rules>"
+        '<entry name="flat"><from><member>trust</member></from></entry>'
+        "</rules></pbf></rulebase></vsys>"
+    )
+    assert _data.get_pbf_rules(vsys)[0][2] == "trust"
+
+
 def test_vlans(roots):
     _, _, network = roots
     assert _data.get_vlans(network) == [("vlan-blue", "vlan.100", "ethernet1/3")]
