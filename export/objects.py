@@ -2710,6 +2710,38 @@ def export_dos_protection_profiles(vsys_root, shared_root=None) -> list[dict]:
     return out
 
 
+def _dos_dropped_classified_note(cls_el: Element) -> str:
+    """Describe a <classified> protection block dropped by the SCM oneOf.
+
+    SCM models a DoS rule's ``protection`` as oneOf aggregate|classified; when
+    PAN-OS carries both, the exporter keeps aggregate (existing precedence) and
+    this note records the classified content that cannot be exported (#156).
+    """
+    parts: list[str] = []
+    profile_name = cls_el.findtext("profile") or ""
+    if profile_name:
+        parts.append(f"profile '{profile_name}'")
+    crit_el = cls_el.find("classification-criteria")
+    if crit_el is not None:
+        address = (crit_el.findtext("address") or crit_el.text or "").strip()
+        if address:
+            parts.append(f"classification-criteria address '{address}'")
+    rate_parts = []
+    for rate_key in ("alarm-rate", "activate-rate", "maximal-rate"):
+        val = (cls_el.findtext(rate_key) or "").strip()
+        if val:
+            rate_parts.append(f"{rate_key}={val}")
+    if rate_parts:
+        parts.append("rates " + ", ".join(rate_parts))
+    detail = "; ".join(parts) if parts else "no details present"
+    return (
+        "DoS rule has both aggregate and classified protection; SCM's protection "
+        "is oneOf (aggregate | classified), so aggregate was kept and classified "
+        f"was dropped ({detail}) — recreate the classified protection manually "
+        "in SCM if needed"
+    )
+
+
 def export_dos_protection_rules(vsys_root) -> list[dict]:
     """Export DoS protection rules from the vsys rulebase."""
     out = []
@@ -2760,6 +2792,13 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
                 if profile_name:
                     prot["aggregate"]["profile"] = profile_name
                 d["protection"] = prot
+                if cls_el is not None:
+                    # SCM protection is oneOf aggregate|classified. Keep the
+                    # existing aggregate precedence so single-mode output is
+                    # byte-identical, and surface the dropped mode as a note.
+                    d.setdefault("_migration_notes", []).append(
+                        _dos_dropped_classified_note(cls_el)
+                    )
             elif cls_el is not None:
                 profile_name = cls_el.findtext("profile") or ""
                 prot = {"classified": {}}

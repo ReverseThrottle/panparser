@@ -502,6 +502,16 @@ def build_export(
                     "message": note,
                 })
 
+    # DoS protection rules are raw dicts (no SCM model in the pinned SDK);
+    # surface their notes the same way (#156: dropped classified mode).
+    for rule in dos_protection_rules:
+        for note in rule.get("_migration_notes", []):
+            warnings.append({
+                "severity": "warn",
+                "object_path": f"policy/dos_protection_rules/{rule['name']}",
+                "message": note,
+            })
+
     custom_applications     = export_custom_applications(vsys_root, shared_root)
     application_filters     = export_application_filters(vsys_root, shared_root)
     schedules               = export_schedules(vsys_root, shared_root)
