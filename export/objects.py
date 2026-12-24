@@ -1584,6 +1584,53 @@ def export_pbf_rules(vsys_root) -> list[dict]:
     return out
 
 
+def export_app_override_rules(vsys_root) -> list[dict]:
+    """Export application override policy rules.
+
+    The SCM AppOverrideRuleBaseModel models from_/to_ as flat List[str]
+    aliased "from"/"to" — unlike PbfRule.from_, which is a nested {"zone": [...]}
+    model — so the zone lists are emitted flat, like authentication rules.
+    """
+    out = []
+    if vsys_root is None:
+        return out
+    container = find_first(vsys_root, "rulebase/application-override/rules",
+                           "application-override/rules")
+    if container is None:
+        return out
+    for rule in container.findall("entry"):
+        name = rule.get("name", "")
+        src_zones = get_members(rule, "from/member")
+        dst_zones = get_members(rule, "to/member")
+        src_addrs = get_members(rule, "source/member")
+        dst_addrs = get_members(rule, "destination/member")
+        application = rule.findtext("application") or ""
+        port = rule.findtext("port") or ""
+        protocol = rule.findtext("protocol") or ""
+        desc = rule.findtext("description") or ""
+        disabled = rule.findtext("disabled") == "yes"
+        tags = get_members(rule, "tag/member")
+
+        d: dict = {
+            "name": name,
+            "application": application,
+            "port": port,
+            "protocol": protocol,
+            "source": src_addrs or ["any"],
+            "destination": dst_addrs or ["any"],
+            "from": src_zones or ["any"],
+            "to": dst_zones or ["any"],
+        }
+        if disabled:
+            d["disabled"] = True
+        if tags:
+            d["tag"] = tags
+        if desc:
+            d["description"] = desc
+        out.append(d)
+    return out
+
+
 def export_qos_rules(vsys_root) -> list[dict]:
     """Export QoS policy rules.
 
