@@ -2,13 +2,15 @@
 
 Covers source translation (dynamic-ip-and-port via interface-address or
 translated-address pool, dynamic-ip, static-ip with/without bi-directional)
-and destination translation (address and/or port), plus rule defaults.
+and destination translation (address and/or port), to-interface parity with
+the viewer, plus rule defaults.
 """
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
 from export.objects import export_nat_rules
+from tests.sample_config import SAMPLE_CONFIG_XML
 
 
 def _vsys(xml_str: str):
@@ -70,6 +72,20 @@ class TestExportNatRules:
     def test_nat_type_nat64_preserved(self):
         rule = export_nat_rules(_vsys(_rule("<nat-type>nat64</nat-type>")))[0]
         assert rule["nat_type"] == "nat64"
+
+    def test_to_interface_emitted_when_present(self):
+        rule = export_nat_rules(
+            _vsys(_rule("<to-interface>ethernet1/2</to-interface>"))
+        )[0]
+        assert rule["to_interface"] == "ethernet1/2"
+
+    def test_to_interface_omitted_when_absent(self):
+        rule = export_nat_rules(_vsys(_rule("")))[0]
+        assert "to_interface" not in rule
+
+    def test_to_interface_omitted_when_empty(self):
+        rule = export_nat_rules(_vsys(_rule("<to-interface/>")))[0]
+        assert "to_interface" not in rule
 
     def test_source_translation_dynamic_ip_and_port_interface_address(self):
         inner = """
@@ -220,3 +236,12 @@ class TestExportNatRules:
         """
         out = export_nat_rules(_vsys(xml))
         assert [r["name"] for r in out] == ["legacy-nat"]
+
+
+def test_sample_config_nat_to_interface_regression():
+    root = ET.fromstring(SAMPLE_CONFIG_XML)
+    vsys = root.find("devices/entry/vsys/entry[@name='vsys1']")
+    assert vsys is not None
+    rules = {r["name"]: r for r in export_nat_rules(vsys)}
+    assert rules["nat-dipp-iface"]["to_interface"] == "ethernet1/2"
+    assert "to_interface" not in rules["nat-dipp-pool"]
