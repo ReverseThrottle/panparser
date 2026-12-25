@@ -2790,12 +2790,33 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
 
 # ── Chunk 3: Applications, Schedules, EDLs, Server Profiles, Auth Profiles ───
 
+# ── PAN-OS application characteristic → SCM boolean field ────────────────────
+# <characteristic><member> tokens covering the 9 boolean fields on
+# ApplicationBaseModel (pan-scm-sdk 0.14.0). PAN-OS filter definitions spell
+# the evasive token "evades"; custom applications use "evasive", so accept both.
+# Tokens with no SCM field fall through to a migration warning (extra="forbid").
+_APPLICATION_CHARACTERISTICS = {
+    "evasive": "evasive",
+    "evades": "evasive",
+    "pervasive": "pervasive",
+    "excessive-bandwidth-use": "excessive_bandwidth_use",
+    "used-by-malware": "used_by_malware",
+    "transfers-files": "transfers_files",
+    "has-known-vulnerabilities": "has_known_vulnerabilities",
+    "tunnels-other-apps": "tunnels_other_apps",
+    "prone-to-misuse": "prone_to_misuse",
+    "no-certifications": "no_certifications",
+}
+
+
 def export_custom_applications(vsys_root, shared_root=None) -> list[dict]:
     """Export custom application definitions from vsys + shared scopes.
 
     Merges via iter_entries (vsys first, then shared), matching the viewer
     (get_applications) and the #107 shared-merge convention: an entry present
     in both scopes appears twice, one per scope — no dedupe.
+    ``<characteristic><member>`` tokens map to SCM boolean fields via
+    _APPLICATION_CHARACTERISTICS; unknown tokens become migration notes.
     """
     out = []
     for entry, _ in iter_entries(vsys_root, shared_root, "application"):
@@ -2815,6 +2836,21 @@ def export_custom_applications(vsys_root, shared_root=None) -> list[dict]:
         desc = entry.findtext("description") or ""
         if desc:
             d["description"] = desc
+        unknown_characteristics = []
+        for token in (t.strip() for t in get_members(entry, "characteristic/member")):
+            if not token:
+                continue
+            field = _APPLICATION_CHARACTERISTICS.get(token)
+            if field is None:
+                unknown_characteristics.append(token)
+            else:
+                d[field] = True
+        if unknown_characteristics:
+            d.setdefault("_migration_notes", []).append(
+                "no SCM representation for characteristic token(s): "
+                + ", ".join(unknown_characteristics)
+                + " — recreate manually"
+            )
         out.append(d)
     out.sort(key=lambda x: x["name"].lower())
     return out
