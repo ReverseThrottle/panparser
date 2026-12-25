@@ -1,22 +1,26 @@
-"""Unit tests for export_ike_gateways() — issue #79 coverage backfill.
+"""Unit tests for export_ike_gateways() — issue #79 + #181 coverage.
 
 SECURITY NOTE: PAN-OS stores IKE pre-shared keys encrypted in the XML. The
-exporter must never carry that material into the export — every gateway is
+exporter must never carry that material into the export — PSK gateways are
 emitted with the MIGRATION-PLACEHOLDER-PSK placeholder and the admin updates
-the real key (or certificate) after migration. Fixtures use an obviously-fake
-blob (FAKE-TEST-PSK-DO-NOT-USE) as the encrypted <key> text; assertions check
-the placeholder constant and the *absence* of the fake blob anywhere in the
+the real key after migration. Fixtures use an obviously-fake blob
+(FAKE-TEST-PSK-DO-NOT-USE) as the encrypted <key> text; assertions check the
+placeholder constant and the *absence* of the fake blob anywhere in the
 exported dicts. The fake value itself is never asserted on or printed.
 
-Certificate-authenticated gateways: the exporter intentionally normalizes
-every gateway to the placeholder-PSK shape (see its docstring — "Admin must
-update each IKE gateway's PSK (or certificate) after migration"); no
-certificate/local-id material is exported. These tests pin that behavior.
+Certificate-authenticated gateways (#181): the exporter emits SCM
+CertificateAuth (`authentication.certificate.local_certificate.certificate`,
+plus `certificate_profile` when `<certificate-profile>` is present) and a
+`_cert_auth` metadata key naming the referenced certificate so writer.py can
+warn that it must be imported into SCM first. Local-id/peer-id material is
+still not exported.
 """
 from __future__ import annotations
 
 import json
 import xml.etree.ElementTree as ET
+
+import pytest
 
 from export.objects import export_ike_gateways
 
@@ -103,18 +107,20 @@ class TestExportIkeGateways:
         assert out[0]["authentication"]["pre_shared_key"]["key"] == PLACEHOLDER_PSK
         _assert_no_key_material(out)
 
-    def test_certificate_auth_gateway_gets_placeholder_no_cert_material(self):
-        """Cert-auth gateways are normalized to placeholder PSK; certificate
-        and local-id/peer-id material is never exported (admin reconfigures
-        authentication post-migration)."""
-        xml = _gateways("""
+    @pytest.mark.parametrize("cert_tag", ["local-certificate", "local-cert"])
+    def test_certificate_auth_gateway_emits_scm_certificate_auth(self, cert_tag):
+        """Cert-auth gateways emit SCM CertificateAuth referencing the local
+        certificate; local-id/peer-id material is never exported, and any
+        encrypted PSK blob beside it never leaks."""
+        xml = _gateways(f"""
         <entry name="gw-cert">
           <peer-address><ip>203.0.113.12</ip></peer-address>
           <local-address><interface>ethernet1/2</interface></local-address>
           <authentication>
             <certificate>
-              <local-cert>gw-local-cert</local-cert>
+              <{cert_tag}>gw-local-cert</{cert_tag}>
             </certificate>
+            <pre-shared-key><key>{FAKE_KEY_MARKER}</key></pre-shared-key>
           </authentication>
           <local-id><type>ipaddr</type><id>192.0.2.2</id></local-id>
           <peer-id><type>ipaddr</type><id>203.0.113.12</id></peer-id>
@@ -122,11 +128,62 @@ class TestExportIkeGateways:
         """)
         out = export_ike_gateways(_net(xml))
         gw = out[0]
-        assert gw["authentication"] == {"pre_shared_key": {"key": PLACEHOLDER_PSK}}
-        assert "certificate" not in json.dumps(gw)
+        assert gw["authentication"] == {
+            "certificate": {"local_certificate": {"certificate": "gw-local-cert"}},
+        }
+        assert "pre_shared_key" not in json.dumps(gw)
+        assert gw["_cert_auth"] == "gw-local-cert"
         assert "local_id" not in gw and "peer_id" not in gw
         assert gw["_local_iface"] == "ethernet1/2"
         assert gw["_local_ip"] == ""
+        _assert_no_key_material(out)
+
+    def test_certificate_auth_includes_certificate_profile_and_validates(self):
+        """The exported authentication shape validates against the pinned
+        pan-scm-sdk IKEGatewayCreateModel (extra='forbid')."""
+        pytest.importorskip("scm")
+        from scm.models.network.ike_gateway import (
+            Authentication,
+            IKEGatewayCreateModel,
+        )
+
+        xml = _gateways("""
+        <entry name="gw-cert-profile">
+          <peer-address><ip>203.0.113.12</ip></peer-address>
+          <authentication>
+            <certificate>
+              <local-certificate>vpn-cert</local-certificate>
+              <certificate-profile>cert-profile-1</certificate-profile>
+            </certificate>
+          </authentication>
+          <protocol>
+            <version>ikev2</version>
+            <ikev2><ike-crypto-profile>ike-crypto-1</ike-crypto-profile></ikev2>
+          </protocol>
+        </entry>
+        """)
+        gw = export_ike_gateways(_net(xml))[0]
+        assert gw["authentication"] == {
+            "certificate": {
+                "local_certificate": {"certificate": "vpn-cert"},
+                "certificate_profile": "cert-profile-1",
+            },
+        }
+        Authentication.model_validate(gw["authentication"])
+        payload = {k: v for k, v in gw.items() if not k.startswith("_")}
+        IKEGatewayCreateModel(name=payload["name"], folder="vsys1", **{
+            k: v for k, v in payload.items() if k != "name"
+        })
+
+    def test_certificate_auth_without_local_certificate_falls_back_to_psk(self):
+        xml = _gateways("""
+        <entry name="gw-cert-empty">
+          <authentication><certificate/></authentication>
+        </entry>
+        """)
+        gw = export_ike_gateways(_net(xml))[0]
+        assert gw["authentication"] == {"pre_shared_key": {"key": PLACEHOLDER_PSK}}
+        assert "_cert_auth" not in gw
 
     def test_peer_fqdn(self):
         xml = _gateways("""

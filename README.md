@@ -292,7 +292,15 @@ These limitations are inherent to the PAN-OS → SCM migration path.
 PAN-OS encrypts PSKs in the XML config — they cannot be recovered. Every IKE gateway using
 pre-shared key authentication is exported with the placeholder `MIGRATION-PLACEHOLDER-PSK`.
 The gateway pushes successfully but the tunnel will not come up until the real PSK is set manually
-in SCM after migration. Gateways using certificate authentication are not affected.
+in SCM after migration.
+
+Gateways using certificate authentication are exported with SCM certificate authentication:
+`authentication.certificate.local_certificate.certificate` carries the local certificate name
+from `<local-certificate>` (plus `certificate_profile` when `<certificate-profile>` is
+configured). The certificate object itself is exported under `objects.certificates`, but
+scm-mcp does not push certificates — import the referenced certificate into SCM before pushing
+the gateway. The export emits a migration warning naming each certificate-authenticated gateway
+and the certificate it references.
 
 ### DoS Profile Flood Rates for Disabled Protocols
 
