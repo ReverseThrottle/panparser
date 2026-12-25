@@ -1612,6 +1612,9 @@ def export_qos_rules(vsys_root) -> list[dict]:
             d["action"] = action
         if desc:
             d["description"] = desc
+        schedule = rule.findtext("schedule")
+        if schedule:
+            d["schedule"] = schedule
         out.append(d)
     return out
 
