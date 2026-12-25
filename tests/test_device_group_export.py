@@ -14,7 +14,9 @@ import xml.etree.ElementTree as ET
 import pytest
 
 import panparser
-from parsers._devicegroup import DeviceGroupNotFoundError, resolve_device_group
+from parsers._devicegroup import (
+    DeviceGroupNotFoundError, list_device_groups, resolve_device_group,
+)
 
 PANORAMA = """
 <config version="11.0.0">
@@ -204,6 +206,47 @@ def test_resolve_unknown_device_group_raises():
     with pytest.raises(DeviceGroupNotFoundError) as excinfo:
         resolve_device_group(root, "Nope", root.find("shared"))
     assert excinfo.value.available == ["Campus", "Fairbanks", "Solo", "Orphan"]
+
+
+def test_list_device_groups_names_every_group():
+    root = ET.fromstring(PANORAMA)
+    assert list_device_groups(root) == ["Campus", "Fairbanks", "Solo", "Orphan"]
+
+
+def test_list_device_groups_without_device_group_container_is_empty():
+    root = ET.fromstring(
+        "<config><devices><entry name='d'><vsys><entry name='vsys1'/></vsys>"
+        "</entry></devices></config>")
+    assert list_device_groups(root) == []
+
+
+def test_list_device_groups_without_devices_wrapper_uses_root():
+    # _dg_container falls back to config_root when there is no devices/entry.
+    root = ET.fromstring(
+        "<config><device-group><entry name='Root'/><entry name='Child'/>"
+        "</device-group></config>")
+    assert list_device_groups(root) == ["Root", "Child"]
+
+
+def test_unknown_group_error_lists_available_via_list_device_groups(monkeypatch):
+    # #176 regression guard: the not-found listing must come from the single
+    # helper, not a second inline comprehension.
+    monkeypatch.setattr("parsers._devicegroup.list_device_groups",
+                        lambda _root: ["Sentinel"])
+    root = ET.fromstring(PANORAMA)
+    with pytest.raises(DeviceGroupNotFoundError) as excinfo:
+        resolve_device_group(root, "Nope", root.find("shared"))
+    assert excinfo.value.available == ["Sentinel"]
+
+
+def test_unknown_group_without_device_groups_has_empty_available():
+    root = ET.fromstring(
+        "<config><devices><entry name='d'><vsys><entry name='vsys1'/></vsys>"
+        "</entry></devices></config>")
+    with pytest.raises(DeviceGroupNotFoundError) as excinfo:
+        resolve_device_group(root, "Nope", None)
+    assert excinfo.value.available == []
+    assert "available: (none: no device groups in this config)" in str(excinfo.value)
 
 
 def test_device_group_on_firewall_config_errors(monkeypatch, tmp_path, capsys):
