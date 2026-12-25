@@ -272,6 +272,10 @@ tests/viewer_harness.py expectations.
               <subcategory>general-business</subcategory>
               <technology>client-server</technology>
               <risk>4</risk>
+              <characteristic>
+                <member>evasive</member>
+                <member>used-by-malware</member>
+              </characteristic>
               <default>
                 <port><member>tcp/8443</member></port>
                 <ident-by-ip-protocol>

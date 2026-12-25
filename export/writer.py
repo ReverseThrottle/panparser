@@ -503,6 +503,13 @@ def build_export(
                 })
 
     custom_applications     = export_custom_applications(vsys_root, shared_root)
+    for app in custom_applications:
+        for note in app.get("_migration_notes", []):
+            warnings.append({
+                "severity": "warn",
+                "object_path": f"objects/custom_applications/{app['name']}",
+                "message": note,
+            })
     application_filters     = export_application_filters(vsys_root, shared_root)
     schedules               = export_schedules(vsys_root, shared_root)
     edls                    = export_edls(vsys_root, shared_root)
