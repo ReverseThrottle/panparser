@@ -1632,6 +1632,7 @@ def export_nat_rules(vsys_root) -> list[dict]:
         src_addrs = get_members(rule, "source/member")
         dst_addrs = get_members(rule, "destination/member")
         service = rule.findtext("service") or "any"
+        to_iface = rule.findtext("to-interface")
         desc = rule.findtext("description") or ""
         tags = get_members(rule, "tag/member")
         src_translation = _extract_source_translation(rule)
@@ -1648,6 +1649,8 @@ def export_nat_rules(vsys_root) -> list[dict]:
         }
         if disabled:
             d["disabled"] = True
+        if to_iface:
+            d["to_interface"] = to_iface
         if src_translation:
             d["source_translation"] = src_translation
         if dst_translation:
