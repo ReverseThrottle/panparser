@@ -657,13 +657,21 @@ def export_ike_gateways(network_root: Element | None) -> list[dict]:
     return out
 
 
-def export_ipsec_tunnels(network_root: Element | None) -> list[dict]:
+def export_ipsec_tunnels(network_root: Element | None) -> tuple[list[dict], list[dict]]:
+    """Return (tunnels, warning notes).
+
+    A <tunnel-monitor> block is emitted as SCM ``tunnel_monitor`` only when it
+    carries a <destination-ip> (required by the SDK TunnelMonitor model).
+    Monitors without one are dropped from the payload and surfaced as a
+    per-tunnel warning note instead.
+    """
     if network_root is None:
-        return []
+        return [], []
     container = network_root.find("tunnel/ipsec")
     if container is None:
-        return []
+        return [], []
     out = []
+    notes: list[dict] = []
     for entry in container.findall("entry"):
         name = entry.get("name", "")
         d: dict = {"name": name}
@@ -702,8 +710,34 @@ def export_ipsec_tunnels(network_root: Element | None) -> list[dict]:
                 auto_key["proxy_id"] = proxy_ids
             d["auto_key"] = auto_key
 
+        tm = entry.find("tunnel-monitor")
+        if tm is not None:
+            dest_ip = (tm.findtext("destination-ip") or "").strip()
+            if dest_ip:
+                enable_text = (tm.findtext("enable") or "").strip().lower()
+                monitor: dict = {
+                    # PAN-OS/SDK default is enabled; only an explicit 'no' disables.
+                    "enable": enable_text != "no",
+                    "destination_ip": dest_ip,
+                }
+                proxy_id = (tm.findtext("proxy-id") or "").strip()
+                if proxy_id:
+                    monitor["proxy_id"] = proxy_id
+                d["tunnel_monitor"] = monitor
+            else:
+                notes.append({
+                    "severity": "warn",
+                    "object_path": f"network/ipsec_tunnels/{name}",
+                    "message": (
+                        f"IPsec tunnel '{name}' has a tunnel-monitor without a "
+                        "destination-ip; the SCM SDK requires destination_ip, so "
+                        "tunnel_monitor was not exported. Configure tunnel "
+                        "monitoring on the tunnel in SCM after migration."
+                    ),
+                })
+
         out.append(d)
-    return out
+    return out, notes
 
 
 def export_interface_management_profiles(network_root: Element | None) -> list[dict]:
