@@ -632,11 +632,21 @@ def test_vr_export_full(roots):
     assert peer2["local_ip"] == "" and peer2["local_interface"] == "loopback.5"
     # interface-only local binding (not bare "loopback") emits a migration note
     assert any("peer-2" in n and "local_ip" in n for n in notes)
-    assert bgp["redist_rules"] == [{
-        "name": "rr-static", "address_family_identifier": "ipv4",
-        "route_table": "unicast", "enable": True, "set_origin": "igp",
-        "set_med": "", "metric": "5",
-    }]
+    assert bgp["redist_rules"] == [
+        {
+            "name": "rr-static", "address_family_identifier": "ipv4",
+            "route_table": "unicast", "enable": True, "set_origin": "igp",
+            "set_med": "", "metric": "5",
+        },
+        {
+            "name": "rr-localpref", "address_family_identifier": "ipv4",
+            "route_table": "unicast", "enable": True, "set_origin": "igp",
+            "set_med": "100", "metric": "10",
+            "set_local_preference": 200, "set_as_path_limit": 5,
+            "set_community": ["100:100", "200:200"],
+            "set_extended_community": ["rt:65001:100"],
+        },
+    ]
     rps = {p["name"]: p for p in bgp["redist_profiles"]}
     assert rps["rp-static"] == {
         "name": "rp-static", "priority": 1, "action": "redist",
@@ -747,3 +757,71 @@ def test_vr_export_ecmp_child_tag_algorithm():
     vr = _data.get_virtual_routers_export(net)[0]
     # no <enable> under ecmp -> != "no" -> True; hyphens normalized
     assert vr["ecmp"] == {"enable": True, "max_paths": None, "algorithm": "balanced_round_robin"}
+
+
+# ---------------------------------------------------------------------------
+# Issue #175 — BGP redist-rule SCM fields
+# ---------------------------------------------------------------------------
+
+def _bgp_redist_rules(inner: str) -> list[dict]:
+    net = ET.fromstring(
+        "<network><virtual-router><entry name='vr'><protocol><bgp>"
+        f"<redist-rules>{inner}</redist-rules>"
+        "</bgp></protocol></entry></virtual-router></network>"
+    )
+    return _data.get_virtual_routers_export(net)[0]["bgp"]["redist_rules"]
+
+
+def test_bgp_redist_rule_scm_fields_emitted():
+    rules = _bgp_redist_rules(
+        "<entry name='full'>"
+        "<set-local-preference>200</set-local-preference>"
+        "<set-as-path-limit>5</set-as-path-limit>"
+        "<set-community><member>100:100</member><member>200:200</member></set-community>"
+        "<set-extended-community><member>rt:65001:100</member></set-extended-community>"
+        "</entry>"
+        "<entry name='bare'/>"
+    )
+    full, bare = rules
+    assert full["set_local_preference"] == 200
+    assert full["set_as_path_limit"] == 5
+    assert full["set_community"] == ["100:100", "200:200"]
+    assert full["set_extended_community"] == ["rt:65001:100"]
+    # existing seven keys keep their order; the new four append after them
+    assert list(full) == [
+        "name", "address_family_identifier", "route_table", "enable",
+        "set_origin", "set_med", "metric",
+        "set_local_preference", "set_as_path_limit",
+        "set_community", "set_extended_community",
+    ]
+    # absent elements -> keys omitted entirely
+    assert bare == {
+        "name": "bare", "address_family_identifier": "ipv4",
+        "route_table": "unicast", "enable": True, "set_origin": "",
+        "set_med": "", "metric": "",
+    }
+
+
+def test_bgp_redist_rule_non_integer_fields_skipped():
+    rules = _bgp_redist_rules(
+        "<entry name='bad'>"
+        "<set-local-preference>abc</set-local-preference>"
+        "<set-as-path-limit></set-as-path-limit>"
+        "</entry>"
+    )
+    assert "set_local_preference" not in rules[0]
+    assert "set_as_path_limit" not in rules[0]
+
+
+def test_bgp_redist_rule_validates_against_scm_sdk(roots):
+    pytest.importorskip("scm")
+    from scm.models.network.logical_router import BgpRedistRule
+
+    _, _, network = roots
+    vr = _data.get_virtual_routers_export(network)[0]
+    full = {r["name"]: r for r in vr["bgp"]["redist_rules"]}["rr-localpref"]
+    model = BgpRedistRule.model_validate(full)
+    assert model.set_local_preference == 200
+    assert model.set_as_path_limit == 5
+    assert model.set_community == ["100:100", "200:200"]
+    assert model.set_extended_community == ["rt:65001:100"]

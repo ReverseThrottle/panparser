@@ -889,6 +889,22 @@ tests/viewer_harness.py expectations.
                     <set-origin>igp</set-origin>
                     <metric>5</metric>
                   </entry>
+                  <entry name="rr-localpref">
+                    <address-family-identifier>ipv4</address-family-identifier>
+                    <route-table>unicast</route-table>
+                    <set-origin>igp</set-origin>
+                    <set-med>100</set-med>
+                    <metric>10</metric>
+                    <set-local-preference>200</set-local-preference>
+                    <set-as-path-limit>5</set-as-path-limit>
+                    <set-community>
+                      <member>100:100</member>
+                      <member>200:200</member>
+                    </set-community>
+                    <set-extended-community>
+                      <member>rt:65001:100</member>
+                    </set-extended-community>
+                  </entry>
                 </redist-rules>
               </bgp>
               <ospf>
