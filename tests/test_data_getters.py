@@ -348,7 +348,7 @@ def test_application_groups_and_filters(roots):
     assert ("vsys", "app-grp-custom", "app-custom, app-shared") in _data.get_application_groups(vsys, shared)
     assert ("shared", "app-grp-shared", "app-shared") in _data.get_application_groups(vsys, shared)
     rows = _data.get_application_filters(vsys, shared)
-    assert ("vsys", "app-filter-risky", "business-systems", "general-business", "client-server", "4, 5", "evades") in rows
+    assert ("vsys", "app-filter-risky", "business-systems", "general-business", "client-server", "4, 5", "evades, used-by-malware") in rows
     assert ("shared", "app-filter-shared", "networking", "", "", "", "") in rows
 
 

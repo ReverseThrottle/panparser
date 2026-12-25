@@ -48,6 +48,22 @@ _ADDR_TYPE_MAP = {
     "fqdn":       "fqdn",
 }
 
+# ── PAN-OS application-filter characteristic → SCM boolean field ─────────────
+# <characteristic><member> tokens covering the 9 boolean fields on
+# ApplicationFiltersBaseModel. Tokens with no SCM field (e.g. no-certifications)
+# fall through to a migration warning — the model is extra="forbid".
+_APPLICATION_FILTER_CHARACTERISTICS = {
+    "evades": "evasive",
+    "used-by-malware": "used_by_malware",
+    "excessive-bandwidth-use": "excessive_bandwidth_use",
+    "transfers-files": "transfers_files",
+    "has-known-vulnerabilities": "has_known_vulnerabilities",
+    "tunnels-other-apps": "tunnels_other_apps",
+    "prone-to-misuse": "prone_to_misuse",
+    "pervasive": "pervasive",
+    "is-saas": "is_saas",
+}
+
 
 def export_tags(vsys_root, shared_root) -> list[dict]:
     out = []
@@ -2826,6 +2842,8 @@ def export_application_filters(vsys_root, shared_root=None) -> list[dict]:
     Merges via iter_entries (vsys first, then shared), matching the viewer
     (get_application_filters) and the #107 shared-merge convention: an entry
     present in both scopes appears twice, one per scope — no dedupe.
+    <characteristic><member> tokens map to SCM boolean fields via
+    _APPLICATION_FILTER_CHARACTERISTICS; unknown tokens become migration notes.
     """
     out = []
     for entry, _ in iter_entries(vsys_root, shared_root, "application-filter"):
@@ -2855,6 +2873,21 @@ def export_application_filters(vsys_root, shared_root=None) -> list[dict]:
         excludes = get_members(entry, "exclude/member")
         if excludes:
             d["exclude"] = excludes
+        unknown_characteristics = []
+        for token in (t.strip() for t in get_members(entry, "characteristic/member")):
+            if not token:
+                continue
+            field = _APPLICATION_FILTER_CHARACTERISTICS.get(token)
+            if field is None:
+                unknown_characteristics.append(token)
+            else:
+                d[field] = True
+        if unknown_characteristics:
+            d.setdefault("_migration_notes", []).append(
+                "no SCM representation for characteristic token(s): "
+                + ", ".join(unknown_characteristics)
+                + " — recreate manually"
+            )
         out.append(d)
     out.sort(key=lambda x: x["name"].lower())
     return out

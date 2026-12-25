@@ -294,7 +294,7 @@ tests/viewer_harness.py expectations.
               <subcategory><member>general-business</member></subcategory>
               <technology><member>client-server</member></technology>
               <risk><member>4</member><member>5</member></risk>
-              <characteristic><member>evades</member></characteristic>
+              <characteristic><member>evades</member><member>used-by-malware</member></characteristic>
             </entry>
           </application-filter>
           <profiles>
