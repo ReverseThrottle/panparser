@@ -514,6 +514,13 @@ def build_export(
     snmp_v2c_server_profiles, snmp_v3_server_profiles = export_snmp_trap_server_profiles(vsys_root, shared_root)
     email_server_profiles    = export_email_server_profiles(vsys_root, shared_root)
     authentication_profiles  = export_authentication_profiles(vsys_root, shared_root)
+    for profile in authentication_profiles:
+        for note in profile.get("_migration_notes", []):
+            warnings.append({
+                "severity": "warn",
+                "object_path": f"objects/authentication_profiles/{profile['name']}",
+                "message": note,
+            })
     radius_server_profiles   = export_radius_server_profiles(vsys_root, shared_root)
     ldap_server_profiles     = export_ldap_server_profiles(vsys_root, shared_root)
     kerberos_server_profiles = export_kerberos_server_profiles(vsys_root, shared_root)

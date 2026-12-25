@@ -3194,6 +3194,11 @@ def export_email_server_profiles(vsys_root, shared_root=None) -> list[dict]:
     return out
 
 
+# SCM models multi_factor_auth as an untyped Dict, so the inner key is a
+# convention pinned here and asserted in tests (#171).
+_AUTH_MFA_ENABLE_KEY = "mfa_enable"
+
+
 def export_authentication_profiles(vsys_root, shared_root=None) -> list[dict]:
     """Export authentication profiles from authentication-profile (vsys + shared).
 
@@ -3201,9 +3206,18 @@ def export_authentication_profiles(vsys_root, shared_root=None) -> list[dict]:
     entries in both scopes are both kept, like the other shared-merged
     exporters (#122).
 
-    Exports name, allow_list, and method type. LDAP/RADIUS profiles reference
-    server profiles that may not exist in SCM — push will fail gracefully for
-    those and require manual configuration after migration.
+    Exports name, description, allow_list, method, user_domain and
+    multi_factor_auth. ``user_domain`` comes from <user-domain> and is omitted
+    when the element has no text. ``multi_factor_auth`` carries only the
+    ``mfa_enable`` key (``_AUTH_MFA_ENABLE_KEY``) from
+    <multi-factor-auth><mfa-enable>: yes -> True, no -> False; the block and
+    key are omitted when the element is absent. Any other <multi-factor-auth>
+    child tag has no SCM mapping and becomes a migration note. Lockout,
+    single_sign_on and username_modifier are not exported.
+
+    LDAP/RADIUS profiles reference server profiles that may not exist in SCM —
+    push will fail gracefully for those and require manual configuration after
+    migration.
     """
     _METHOD_MAP = {
         "local-database": "local_database",
@@ -3252,6 +3266,21 @@ def export_authentication_profiles(vsys_root, shared_root=None) -> list[dict]:
             d["allow_list"] = allow_list
         if method:
             d["method"] = method
+        user_domain = (entry.findtext("user-domain") or "").strip()
+        if user_domain:
+            d["user_domain"] = user_domain
+        mfa_el = entry.find("multi-factor-auth")
+        if mfa_el is not None:
+            mfa: dict = {}
+            unsupported: list[str] = []
+            for child in mfa_el:
+                if child.tag == "mfa-enable":
+                    mfa[_AUTH_MFA_ENABLE_KEY] = (child.text or "").strip().lower() == "yes"
+                else:
+                    unsupported.append(child.tag)
+            if mfa:
+                d["multi_factor_auth"] = mfa
+            _note_unsupported(d, unsupported)
         out.append(d)
     out.sort(key=lambda x: x["name"].lower())
     return out
