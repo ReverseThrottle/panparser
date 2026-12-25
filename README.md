@@ -318,6 +318,14 @@ virtual router for reference only; IPv4 profiles stay in `bgp.redist_profiles`. 
 runtime migration warning naming the IPv6 redist rules that depend on these profiles, and the
 profiles must be recreated manually in SCM after migration.
 
+### Custom Application Default Ports
+
+Custom applications export their `<default><port><member>` definitions as SCM `ports`,
+verbatim in XML order; the key is omitted when an application has no port members.
+PAN-OS `<default><ident-by-ip-protocol>` values have no field in the pan-scm-sdk 0.14.0
+`Application` model, so they are not exported — recreate those IP-protocol entries manually
+in SCM if needed.
+
 ---
 
 ## Development / Running the tests

@@ -186,6 +186,23 @@ def test_readme_known_limitations_names_ipv6_redist_profiles():
     )
 
 
+def test_readme_known_limitations_names_custom_application_ports():
+    """#167: custom-app default ports are exported; the ip-proto exclusion is documented."""
+    tail = README.split("## Known Limitations", 1)[1]
+    section = tail.split("\n## ", 1)[0]
+    assert re.search(r"### Custom Application Default Ports", section), (
+        "README Known Limitations must document custom-application default ports "
+        "(exported as `ports`; ident-by-ip-protocol has no SCM field)"
+    )
+    assert "`ports`" in section, (
+        "README Known Limitations custom-app entry must name the SCM `ports` field"
+    )
+    assert "ident-by-ip-protocol" in section, (
+        "README Known Limitations custom-app entry must document the "
+        "ident-by-ip-protocol exclusion"
+    )
+
+
 def _module_source(module: str) -> Path | None:
     """Repo-local source file for a dotted module name, if it exists."""
     rel = module.replace(".", "/")
