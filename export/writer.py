@@ -835,18 +835,21 @@ def build_export(
 
     # Migration warnings for VPN/interface known limitations
     if ike_gateways:
-        warnings.append({
-            "severity": "warn",
-            "object_path": "network/ike_gateways",
-            "message": (
-                f"{len(ike_gateways)} IKE gateway(s) exported with placeholder PSK "
-                "('MIGRATION-PLACEHOLDER-PSK'). Update each gateway's pre-shared key "
-                "in SCM after migration."
-            ),
-        })
+        psk_count = sum(1 for gw in ike_gateways if "_cert_auth" not in gw)
+        if psk_count:
+            warnings.append({
+                "severity": "warn",
+                "object_path": "network/ike_gateways",
+                "message": (
+                    f"{psk_count} IKE gateway(s) exported with placeholder PSK "
+                    "('MIGRATION-PLACEHOLDER-PSK'). Update each gateway's pre-shared key "
+                    "in SCM after migration."
+                ),
+            })
         for gw in ike_gateways:
             local_ip    = gw.pop("_local_ip", "")
             local_iface = gw.pop("_local_iface", "")
+            cert_name   = gw.pop("_cert_auth", None)
             if local_ip or local_iface:
                 binding = local_iface or local_ip
                 warnings.append({
@@ -856,6 +859,17 @@ def build_export(
                         f"IKE gateway '{gw['name']}' had local-address binding "
                         f"({binding}) which is not supported by the SCM SDK and was "
                         "skipped. Configure the local address binding in SCM after migration."
+                    ),
+                })
+            if cert_name is not None:
+                warnings.append({
+                    "severity": "warn",
+                    "object_path": f"network/ike_gateways/{gw['name']}",
+                    "message": (
+                        f"IKE gateway '{gw['name']}' uses certificate authentication "
+                        f"referencing certificate '{cert_name}'. scm-mcp does not push "
+                        "objects.certificates — import the referenced certificate into "
+                        "SCM before pushing this gateway."
                     ),
                 })
     total_ifaces = (

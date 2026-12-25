@@ -89,6 +89,37 @@ IKE_XML = """
 </ike>
 """
 
+# Certificate-auth entry (mirrors sample_config.py ike-gw-cert, no local-address
+# binding so only the certificate warning fires for it).
+IKE_CERT_ENTRY = """
+    <entry name="ike-gw-cert">
+      <peer-address><ip>203.0.113.3</ip></peer-address>
+      <authentication>
+        <certificate>
+          <local-certificate>vpn-cert</local-certificate>
+          <certificate-profile>cert-profile-1</certificate-profile>
+        </certificate>
+      </authentication>
+      <protocol><version>ikev2</version></protocol>
+    </entry>
+"""
+
+IKE_CERT_ONLY_XML = """
+<ike>
+  <gateway>
+    <entry name="ike-gw-cert">
+      <peer-address><ip>203.0.113.3</ip></peer-address>
+      <authentication>
+        <certificate><local-certificate>vpn-cert</local-certificate></certificate>
+      </authentication>
+      <protocol><version>ikev2</version></protocol>
+    </entry>
+  </gateway>
+</ike>
+"""
+
+IKE_MIXED_XML = IKE_XML.replace("  </gateway>", IKE_CERT_ENTRY + "  </gateway>")
+
 # The five warning object_paths this issue guards. The per-gateway IKE
 # warning is matched by prefix (network/ike_gateways/<name>).
 CONDITIONAL_PATHS = (
@@ -238,6 +269,48 @@ class TestBuildExportDeviceHaPositive:
         serialized = json.dumps(data)
         assert "_local_ip" not in serialized
         assert "_local_iface" not in serialized
+
+    def test_certificate_auth_gateway_exports_cert_and_warns_without_metadata(self):
+        data = _export(network_xml=IKE_MIXED_XML)
+        gateways = {gw["name"]: gw for gw in data["network"]["ike_gateways"]}
+        cert_gw = gateways["ike-gw-cert"]
+        assert cert_gw["authentication"] == {
+            "certificate": {
+                "local_certificate": {"certificate": "vpn-cert"},
+                "certificate_profile": "cert-profile-1",
+            },
+        }
+        # PSK gateways keep the placeholder shape.
+        for name in ("ike-gw-1", "ike-gw-2"):
+            assert gateways[name]["authentication"] == {
+                "pre_shared_key": {"key": "MIGRATION-PLACEHOLDER-PSK"},
+            }
+        # Aggregate placeholder-PSK warning counts only PSK gateways.
+        aggregate = _warnings_at(data, "network/ike_gateways")
+        assert len(aggregate) == 1
+        assert "2 IKE gateway(s)" in aggregate[0]["message"]
+        cert_warnings = _warnings_at(data, "network/ike_gateways/ike-gw-cert")
+        assert len(cert_warnings) == 1
+        message = cert_warnings[0]["message"]
+        assert "vpn-cert" in message
+        assert "objects.certificates" in message
+        assert "SCM" in message
+        # Cert metadata is popped like the local-address metadata and never
+        # reaches the serialized export.
+        for gw in gateways.values():
+            assert "_cert_auth" not in gw
+        serialized = json.dumps(data)
+        assert "_cert_auth" not in serialized
+        assert "_local_ip" not in serialized
+        assert "_local_iface" not in serialized
+
+    def test_cert_only_config_omits_placeholder_psk_aggregate_warning(self):
+        data = _export(network_xml=IKE_CERT_ONLY_XML)
+        assert _warnings_at(data, "network/ike_gateways") == []
+        cert_warnings = _warnings_at(data, "network/ike_gateways/ike-gw-cert")
+        assert len(cert_warnings) == 1
+        assert "vpn-cert" in cert_warnings[0]["message"]
+        assert "_cert_auth" not in json.dumps(data)
 
 
 # ── negative paths: content absent → keys omitted, warnings silent ────────────

@@ -581,12 +581,19 @@ def export_ipsec_crypto_profiles(network_root: Element | None) -> list[dict]:
 
 
 def export_ike_gateways(network_root: Element | None) -> list[dict]:
-    """PSK keys are encrypted in PAN-OS XML — replaced with a placeholder.
+    """Export IKE gateways with SCM certificate or placeholder-PSK authentication.
 
-    Admin must update each IKE gateway's PSK (or certificate) after migration.
+    Certificate-authenticated gateways emit SCM CertificateAuth
+    (`authentication.certificate.local_certificate.certificate` plus
+    `certificate_profile` when configured) and carry a `_cert_auth` metadata key
+    naming the referenced certificate so writer.py can warn that the certificate
+    must be imported into SCM first. PSK keys are encrypted in PAN-OS XML, so
+    PSK gateways are exported with the MIGRATION-PLACEHOLDER-PSK placeholder and
+    the admin updates the real key after migration.
+
     Local-address bindings are captured as _local_ip/_local_iface metadata keys
-    so writer.py can emit per-gateway warnings; writer.py pops them before
-    serializing the list to JSON.
+    so writer.py can emit per-gateway warnings; writer.py pops all three metadata
+    keys before serializing the list to JSON.
     """
     if network_root is None:
         return []
@@ -596,10 +603,29 @@ def export_ike_gateways(network_root: Element | None) -> list[dict]:
     out = []
     for entry in container.findall("entry"):
         name = entry.get("name", "")
-        d: dict = {
-            "name": name,
-            "authentication": {"pre_shared_key": {"key": "MIGRATION-PLACEHOLDER-PSK"}},
-        }
+        d: dict = {"name": name}
+
+        # Certificate authentication takes precedence over pre-shared-key. The
+        # SCM CertificateAuth.local_certificate field is a dict, not a bare name.
+        cert_el = entry.find("authentication/certificate")
+        cert_name = ""
+        if cert_el is not None:
+            # Real PAN-OS element is <local-certificate>; accept <local-cert>
+            # from older fixtures/configs.
+            cert_name = (
+                cert_el.findtext("local-certificate")
+                or cert_el.findtext("local-cert")
+                or ""
+            ).strip()
+        if cert_name:
+            cert_auth: dict = {"local_certificate": {"certificate": cert_name}}
+            cert_profile = (cert_el.findtext("certificate-profile") or "").strip()
+            if cert_profile:
+                cert_auth["certificate_profile"] = cert_profile
+            d["authentication"] = {"certificate": cert_auth}
+            d["_cert_auth"] = cert_name
+        else:
+            d["authentication"] = {"pre_shared_key": {"key": "MIGRATION-PLACEHOLDER-PSK"}}
 
         # Peer address
         peer_ip = entry.findtext("peer-address/ip")
