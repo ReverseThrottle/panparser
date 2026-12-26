@@ -1,6 +1,8 @@
 """Field-asserting tests for export_ipsec_crypto_profiles() — issue #92 backfill."""
 from __future__ import annotations
 
+import pytest
+
 from export.objects import export_ipsec_crypto_profiles
 from export_fixtures import network_root
 
@@ -59,3 +61,43 @@ class TestExportIpsecCryptoProfiles:
     def test_document_order_preserved(self):
         root = network_root(_profiles('<entry name="z-ipsec"/><entry name="a-ipsec"/>'))
         assert [p["name"] for p in export_ipsec_crypto_profiles(root)] == ["z-ipsec", "a-ipsec"]
+
+    @pytest.mark.parametrize("unit", ["kb", "mb", "gb", "tb"])
+    def test_lifesize_units(self, unit):
+        root = network_root(_profiles(f"""
+        <entry name="p"><lifesize><{unit}>4608</{unit}></lifesize></entry>
+        """))
+        assert export_ipsec_crypto_profiles(root) == [
+            {"name": "p", "lifesize": {unit: 4608}}
+        ]
+
+    def test_lifesize_absent_or_empty_omitted(self):
+        root = network_root(_profiles("""
+        <entry name="absent"><lifetime><hours>8</hours></lifetime></entry>
+        <entry name="empty"><lifesize/></entry>
+        <entry name="textless"><lifesize><mb/></lifesize></entry>
+        """))
+        assert export_ipsec_crypto_profiles(root) == [
+            {"name": "absent", "lifetime": {"hours": 8}},
+            {"name": "empty"},
+            {"name": "textless"},
+        ]
+
+    def test_contract_with_scm_sdk(self):
+        pytest.importorskip("scm")
+        from scm.models.network.ipsec_crypto_profile import IPsecCryptoProfileCreateModel
+
+        root = network_root(_profiles("""
+        <entry name="AssetWorks-AIM-IPSec-Crypto">
+          <esp>
+            <encryption><member>aes-256-gcm</member></encryption>
+            <authentication><member>sha256</member></authentication>
+          </esp>
+          <dh-group>group14</dh-group>
+          <lifetime><hours>8</hours></lifetime>
+          <lifesize><mb>4608</mb></lifesize>
+        </entry>
+        """))
+        profile = export_ipsec_crypto_profiles(root)[0]
+        assert profile["lifesize"] == {"mb": 4608}
+        IPsecCryptoProfileCreateModel(folder="vsys1", **profile)
