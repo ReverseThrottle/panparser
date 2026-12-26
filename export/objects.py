@@ -576,6 +576,11 @@ def export_ipsec_crypto_profiles(network_root: Element | None) -> list[dict]:
             child = next(iter(lt), None)
             if child is not None and child.text:
                 d["lifetime"] = {child.tag: int(child.text)}
+        ls = entry.find("lifesize")
+        if ls is not None:
+            child = next(iter(ls), None)
+            if child is not None and child.text:
+                d["lifesize"] = {child.tag: int(child.text)}
         out.append(d)
     return out
 
