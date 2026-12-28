@@ -127,7 +127,7 @@ RENDERERS = [
      ["ethernet1/1", "ethernet1/1.10", "loopback.5", "ae1", "vlan.100"],
      "No network configuration found."),
     (ipsec, ipsec.render_ipsec_tunnels, "n",
-     ["ipsec-vpn-1", "ipsec-vpn-2"],
+     ["ipsec-vpn-1", "ipsec-vpn-2", "ipsec-vpn-mon-off"],
      "No network configuration found."),
     (monitor_profiles, monitor_profiles.render_monitor_profiles, "n",
      ["mon-default"],
@@ -242,6 +242,17 @@ def test_grep_matching_nothing_renders_empty_state():
     text = render_text(addresses.render_addresses, *sample_roots_for("vs"), grep="zzz-no-match")
     assert "No address objects found." in text
     assert "host-web" not in text
+
+
+def test_ipsec_tunnel_monitor_enable_no_renders_no():
+    """Tunnel Monitor follows tunnel-monitor/enable, not element presence."""
+    text = render_text(
+        ipsec.render_ipsec_tunnels, *sample_roots_for("n"), grep="ipsec-vpn-mon-off",
+    )
+    assert "ipsec-vpn-mon-off" in text
+    assert "ipsec-vpn-1" not in text
+    assert "yes" not in text
+    assert "no" in text
 
 
 # (#118) PBF/DoS were the last exported rule families whose disabled state

@@ -188,6 +188,39 @@ def test_redist_profiles_tab_shows_ipv4_and_ipv6_families():
     run_app_test(_app_factory, body)
 
 
+def test_ipsec_tunnels_tab_reads_tunnel_monitor_enable():
+    """Tunnel Monitor follows tunnel-monitor/enable, not element presence.
+
+    A <tunnel-monitor><enable>no</enable> subtree must render 'no'; presence
+    alone used to fail open as 'yes'.
+    """
+
+    async def body(app, pilot):
+        await pilot.pause()
+        tc = app.query_one(TabbedContent)
+        tc.active = "tab-ipsec-tunnels"
+        await pilot.pause()
+        dt = app.query_one("#dt-ipsec-tunnels", DataTable)
+        rows = app._section_data["ipsec-tunnels"]
+        by_name = {r[0]: r for r in rows}
+        assert by_name["ipsec-vpn-1"][4] == "yes"
+        assert by_name["ipsec-vpn-2"][4] == "no"
+        assert by_name["ipsec-vpn-mon-off"][4] == "no"
+        idx = next(i for i, r in enumerate(rows) if r[0] == "ipsec-vpn-mon-off")
+        assert [str(c) for c in dt.get_row_at(idx)] == [
+            "ipsec-vpn-mon-off", "tunnel.3", "ike-gw-1", "", "no",
+        ]
+        await pilot.press("escape")
+        for _ in range(idx):
+            await pilot.press("down")
+        await pilot.pause()
+        detail = str(app.query_one("#detail-bar", Static).render())
+        assert "Name: ipsec-vpn-mon-off" in detail
+        assert "Tunnel Monitor: no" in detail
+
+    run_app_test(_app_factory, body)
+
+
 def test_filter_binding_narrows_rows_and_r_resets():
     async def body(app, pilot):
         await pilot.pause()
