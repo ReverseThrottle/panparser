@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from xml.etree.ElementTree import Element
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.rule import Rule
 from rich import box
@@ -232,7 +233,10 @@ def find_roots(root: Element, vsys_name: str, include_shared: bool):
     vsys_root = None
     vsys_container = device_entry.find("vsys")
     if vsys_container is not None:
-        vsys_root = vsys_container.find(f"entry[@name='{vsys_name}']")
+        vsys_root = next(
+            (e for e in vsys_container.findall("entry") if e.get("name") == vsys_name),
+            None,
+        )
         if vsys_root is None and len(vsys_container) > 0:
             available = [e.get("name", "") for e in vsys_container]
             raise VsysNotFoundError(vsys_name, available)
@@ -245,7 +249,7 @@ def find_roots(root: Element, vsys_name: str, include_shared: bool):
 
 def section_header(console: Console, title: str) -> None:
     console.print()
-    console.rule(f"[bold]{title}[/bold]", style="dim cyan")
+    console.rule(f"[bold]{escape(title)}[/bold]", style="dim cyan")
 
 
 def _exit_on_broken_pipe() -> None:
@@ -342,7 +346,16 @@ def main() -> None:
             )
             sys.exit(1)
         try:
-            write_export(data, args.output)
+            write_export(data, args.output, force=args.force)
+        except FileExistsError as e:
+            if not args.force and not os.path.isdir(args.output):
+                print(
+                    f"Error: '{args.output}' already exists. Use --force to overwrite.",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"Error: cannot write export file: {e}", file=sys.stderr)
+            sys.exit(1)
         except OSError as e:
             # Unwritable destination (missing parent dir, directory, permission
             # denied, etc.) — clean one-line boundary error, not a raw traceback,
@@ -364,13 +377,13 @@ def main() -> None:
     grep = args.grep
 
     console.print(Panel(
-        f"[bold]PAN-OS Config:[/bold] {args.config}\n"
-        + (f"[dim]device group:[/dim] {args.device_group} "
-           f"(objects only; chain: {' > '.join(device_scope.chain)})  |  "
-           if device_scope else f"[dim]vsys:[/dim] {args.vsys}  |  ")
+        f"[bold]PAN-OS Config:[/bold] {escape(args.config)}\n"
+        + (f"[dim]device group:[/dim] {escape(args.device_group)} "
+           f"(objects only; chain: {escape(' > '.join(device_scope.chain))})  |  "
+           if device_scope else f"[dim]vsys:[/dim] {escape(args.vsys)}  |  ")
         + f"[dim]shared:[/dim] {'yes' if (shared_root is not None or (device_scope and not args.no_shared)) else 'no'}  |  "
         f"[dim]format:[/dim] {'full (show config all)' if is_full_config else 'running-config'}"
-        + (f"  |  [dim]grep:[/dim] {grep}" if grep else ""),
+        + (f"  |  [dim]grep:[/dim] {escape(grep)}" if grep else ""),
         box=box.ROUNDED, style="bold blue",
     ))
 

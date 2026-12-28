@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import _has_bare_parent_config, grep_row
@@ -60,9 +61,9 @@ def render_interfaces(network_root: Element | None, console, grep: str | None = 
     added = 0
     for name, itype_label, ip, mode, subs, comment in rows:
         if grep_row(grep, name, itype_label, ip, mode, comment):
-            ip_or_mode = ip if ip else f"[dim]{mode}[/dim]" if mode else ""
-            table.add_row(name, itype_label, ip_or_mode,
-                          "\n".join(subs) if subs else "", comment)
+            ip_or_mode = escape(ip) if ip else f"[dim]{escape(mode)}[/dim]" if mode else ""
+            table.add_row(escape(name), escape(itype_label), ip_or_mode,
+                          escape("\n".join(subs)) if subs else "", escape(comment))
             added += 1
 
     if added:

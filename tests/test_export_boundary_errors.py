@@ -8,11 +8,14 @@ it must be a clean error both WITH and WITHOUT ``--force``; the pre-write
 exists-check must not advise ``--force`` for a directory.
 """
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from export.writer import write_export
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -107,3 +110,37 @@ def test_writable_output_still_succeeds(tmp_path):
     assert proc.returncode == 0, proc.stderr.decode()
     assert target.exists()
     assert target.read_text().lstrip().startswith("{")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permission check")
+def test_write_export_creates_file_with_0600_mode(tmp_path):
+    target = tmp_path / "export.json"
+    write_export({"meta": {}}, str(target))
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permission check")
+def test_write_export_refuses_overwrite_without_force_and_tightens_with_force(tmp_path):
+    target = tmp_path / "existing.json"
+    target.write_text("{}", encoding="utf-8")
+    target.chmod(0o644)
+
+    with pytest.raises(FileExistsError):
+        write_export({"meta": {}}, str(target), force=False)
+
+    write_export({"meta": {"updated": True}}, str(target), force=True)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permission check")
+def test_cli_export_creates_0600_file_and_preserves_0600_on_force(tmp_path):
+    config = _write_config(tmp_path / "config.xml")
+    target = tmp_path / "cli-out.json"
+    proc = _run_cli(str(config), "--output", str(target))
+    assert proc.returncode == 0, proc.stderr.decode()
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+    target.chmod(0o644)
+    proc_force = _run_cli(str(config), "--output", str(target), "--force")
+    assert proc_force.returncode == 0, proc_force.stderr.decode()
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600

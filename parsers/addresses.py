@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich.tree import Tree
 from rich import box
@@ -28,7 +29,8 @@ def render_addresses(vsys_root: Element | None, shared_root: Element | None,
     added = 0
     for i, (scope, name, addr_type, value, desc) in enumerate(rows, 1):
         if grep_row(grep, name, addr_type, value, desc):
-            table.add_row(str(i), name, scope_label(scope), addr_type, value, desc)
+            table.add_row(str(i), escape(name), scope_label(scope),
+                          escape(addr_type), escape(value), escape(desc))
             added += 1
 
     if added:
@@ -55,15 +57,15 @@ def render_address_groups(vsys_root: Element | None, shared_root: Element | None
         all_text = " ".join([name, *static_members, dyn_filter, desc])
         if not grep_row(grep, all_text):
             continue
-        label = f"[bold]{name}[/bold] [dim]{scope_label(scope)}[/dim]"
+        label = f"[bold]{escape(name)}[/bold] [dim]{scope_label(scope)}[/dim]"
         if desc:
-            label += f"  [dim italic]{desc}[/dim italic]"
+            label += f"  [dim italic]{escape(desc)}[/dim italic]"
         branch = tree.add(label)
         if static_members:
             for m in static_members:
                 branch.add(fmt_any(m))
         elif dyn_filter:
-            branch.add(f"[yellow]dynamic:[/yellow] {dyn_filter}")
+            branch.add(f"[yellow]dynamic:[/yellow] {escape(dyn_filter)}")
         else:
             branch.add("[dim](empty)[/dim]")
         added += 1

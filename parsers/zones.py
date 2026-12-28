@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -41,9 +42,10 @@ def render_zones(vsys_root: Element | None, console, grep: str | None = None) ->
     for name, zone_type, ifaces, zpp, log_setting in rows:
         if grep_row(grep, name, zone_type, " ".join(ifaces), zpp):
             color = ZONE_TYPE_COLORS.get(zone_type, "white")
-            type_markup = f"[{color}]{zone_type}[/{color}]"
-            ifaces_str = "\n".join(ifaces) if ifaces else "[dim](none)[/dim]"
-            table.add_row(name, type_markup, ifaces_str, zpp, log_setting)
+            type_markup = f"[{color}]{escape(zone_type)}[/{color}]"
+            ifaces_str = escape("\n".join(ifaces)) if ifaces else "[dim](none)[/dim]"
+            table.add_row(escape(name), type_markup, ifaces_str,
+                          escape(zpp), escape(log_setting))
             added += 1
 
     if added:

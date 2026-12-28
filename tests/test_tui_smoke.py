@@ -407,3 +407,32 @@ def test_app_composes_on_empty_config():
         assert app.query_one("#dt-routing", DataTable).row_count == 0
 
     run_app_test(factory, body)
+
+
+def test_app_renders_rich_markup_tokens_literally():
+    """XML fields containing Rich markup/closing tags must not crash DataTable."""
+    import xml.etree.ElementTree as ET
+
+    vsys = ET.fromstring(
+        "<entry name='vsys1'>"
+        "<address>"
+        "<entry name='host-[red]1'>"
+        "<ip-netmask>10.0.0.1/32</ip-netmask>"
+        "<description>[/bold]boom [prod]</description>"
+        "</entry>"
+        "</address>"
+        "</entry>"
+    )
+
+    def factory():
+        return tui.PanosViewerApp(vsys, None, None, "markup.xml", "vsys1")
+
+    async def body(app, pilot):
+        await pilot.pause()
+        dt = app.query_one("#dt-addresses", DataTable)
+        assert dt.row_count == 1
+        row = [str(c) for c in dt.get_row_at(0)]
+        assert "host-[red]1" in row
+        assert "[/bold]boom [prod]" in row
+
+    run_app_test(factory, body)

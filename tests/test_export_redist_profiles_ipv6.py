@@ -140,6 +140,40 @@ class TestIpv6RedistProfileExport:
         data = _export("<virtual-router><entry name='bare'/></virtual-router>")
         assert _bgp(data)["redist_profiles_ipv6"] == []
 
+    def test_non_numeric_priority_falls_back_to_zero(self):
+        vr_xml = (
+            "<virtual-router><entry name='default'><protocol>"
+            "<bgp><enable>yes</enable></bgp>"
+            "<redist-profile>"
+            "<entry name='Redist-BadPri'>"
+            "<action><redist/></action>"
+            "<priority>high</priority>"
+            "</entry>"
+            "</redist-profile>"
+            "<redist-profile-ipv6>"
+            "<entry name='Redist-BadPri-v6'>"
+            "<action><no-redist/></action>"
+            "<priority>not-a-number</priority>"
+            "</entry>"
+            "</redist-profile-ipv6>"
+            "</protocol></entry></virtual-router>"
+        )
+        bgp = _bgp(_export(vr_xml))
+        assert bgp["redist_profiles"] == [{
+            "name": "Redist-BadPri",
+            "priority": 0,
+            "action": "redist",
+            "filter_types": [],
+            "filter_destinations": [],
+        }]
+        assert bgp["redist_profiles_ipv6"] == [{
+            "name": "Redist-BadPri-v6",
+            "priority": 0,
+            "action": "no-redist",
+            "filter_types": [],
+            "filter_destinations": [],
+        }]
+
 
 class TestIpv6RedistProfileWarnings:
     def test_warning_names_profile_and_dependent_rule(self):

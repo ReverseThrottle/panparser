@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -46,7 +47,9 @@ def render_bgp_peers(network_root: Element | None, console, grep=None) -> None:
                 if not grep_row(grep, vr_name, pg_name, peer_name, peer_as, local_ip, peer_ip):
                     continue
 
-                table.add_row(vr_name, pg_name, peer_name, peer_as, local_ip, peer_ip, enabled)
+                table.add_row(escape(vr_name), escape(pg_name), escape(peer_name),
+                              escape(peer_as), escape(local_ip), escape(peer_ip),
+                              escape(enabled))
                 added += 1
 
     if added:

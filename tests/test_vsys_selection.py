@@ -80,6 +80,37 @@ def test_find_roots_absent_vsys_raises_with_available_names():
     assert str(excinfo.value) == "vsys 'vsys99' not found; available: vsys1, vsys2"
 
 
+@pytest.mark.parametrize("malicious_vsys", ["vsys1']", 'vsys"1', "vsys1' or '1'='1"])
+def test_find_roots_xpath_metacharacters_raise_vsys_not_found(malicious_vsys):
+    """--vsys values with XPath predicate metacharacters must raise
+    VsysNotFoundError cleanly rather than SyntaxError/KeyError from XPath
+    string interpolation."""
+    root = ET.fromstring(MULTI_VSYS_CONFIG)
+    with pytest.raises(VsysNotFoundError) as excinfo:
+        find_roots(root, malicious_vsys, include_shared=True)
+    assert excinfo.value.vsys_name == malicious_vsys
+    assert excinfo.value.available == ["vsys1", "vsys2"]
+
+
+@pytest.mark.parametrize("malicious_vsys", ["vsys1']", 'vsys"1'])
+def test_cli_xpath_metacharacters_in_vsys_clean_error(
+    multi_vsys_config, monkeypatch, capsys, malicious_vsys
+):
+    with pytest.raises(SystemExit) as excinfo:
+        _run_cli(
+            monkeypatch,
+            str(multi_vsys_config),
+            "--vsys",
+            malicious_vsys,
+            "--section",
+            "addresses",
+            "--no-color",
+        )
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert f"Error: vsys '{malicious_vsys}' not found; available: vsys1, vsys2" in err
+
+
 def test_find_roots_absent_vsys_raises_in_response_wrapper():
     root = ET.fromstring(
         f"<response><result>{MULTI_VSYS_CONFIG}</result></response>"

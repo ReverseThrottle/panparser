@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from xml.etree.ElementTree import Element
@@ -1074,11 +1075,20 @@ def build_export(
     return data
 
 
-def write_export(data: dict, output_path: str) -> None:
-    """Write the export dict as indented JSON to output_path."""
-    with open(output_path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2, ensure_ascii=False)
-        fh.write("\n")
+def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
+    """Write the export dict as indented JSON to output_path with 0o600 permissions."""
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
+    fd = os.open(output_path, flags, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = -1
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
     meta = data.get("meta", {})
     objs = data.get("objects", {})

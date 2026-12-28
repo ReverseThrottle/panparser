@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich.tree import Tree
 from rich import box
@@ -29,7 +30,8 @@ def render_services(vsys_root: Element | None, shared_root: Element | None,
     added = 0
     for i, (scope, name, proto, dst, src, desc) in enumerate(rows, 1):
         if grep_row(grep, name, proto, dst, src, desc):
-            table.add_row(str(i), name, scope_label(scope), proto, dst, src, desc)
+            table.add_row(str(i), escape(name), scope_label(scope),
+                          escape(proto), escape(dst), escape(src), escape(desc))
             added += 1
 
     if added:
@@ -55,9 +57,9 @@ def render_service_groups(vsys_root: Element | None, shared_root: Element | None
         all_text = " ".join([name, *members, desc])
         if not grep_row(grep, all_text):
             continue
-        label = f"[bold]{name}[/bold] [dim]{scope_label(scope)}[/dim]"
+        label = f"[bold]{escape(name)}[/bold] [dim]{scope_label(scope)}[/dim]"
         if desc:
-            label += f"  [dim italic]{desc}[/dim italic]"
+            label += f"  [dim italic]{escape(desc)}[/dim italic]"
         branch = tree.add(label)
         for m in members:
             branch.add(fmt_any(m))

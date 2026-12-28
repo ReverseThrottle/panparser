@@ -477,7 +477,7 @@ def _run_main(monkeypatch, tmp_path, *flags):
         return {}
 
     monkeypatch.setattr("export.writer.build_export", fake_build_export)
-    monkeypatch.setattr("export.writer.write_export", lambda d, p: None)
+    monkeypatch.setattr("export.writer.write_export", lambda d, p, **kw: None)
     argv = ["panparser", str(cfg), *flags]
     monkeypatch.setattr("sys.argv", argv)
     with pytest.raises(SystemExit):

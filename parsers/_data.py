@@ -1003,9 +1003,14 @@ def _parse_redist_profiles(vr_entry: Element, container_path: str) -> list[dict]
             if filter_el is not None else []
         )
 
+        try:
+            priority = int(rp.findtext("priority") or 0)
+        except ValueError:
+            priority = 0
+
         profiles.append({
             "name": rp.get("name", ""),
-            "priority": int(rp.findtext("priority") or 0),
+            "priority": priority,
             "action": action,
             "filter_types": filter_types,
             "filter_destinations": filter_destinations,

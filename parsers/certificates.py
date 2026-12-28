@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -39,7 +40,9 @@ def render_certificates(shared_root: Element | None, console, grep: str | None =
             continue
 
         ca_markup = "[green]yes[/green]" if ca == "yes" else "no"
-        table.add_row(name, common_name, issuer, not_before, not_after, ca_markup, algorithm)
+        table.add_row(escape(name), escape(common_name), escape(issuer),
+                      escape(not_before), escape(not_after), ca_markup,
+                      escape(algorithm))
         added += 1
 
     if added:

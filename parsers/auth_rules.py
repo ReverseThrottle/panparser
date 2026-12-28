@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row, get_members, fmt_any, fmt_members, find_first
@@ -45,10 +46,13 @@ def render_auth_rules(vsys_root: Element | None, console, grep=None) -> None:
                         src_user, service, auth_enforcement, log_setting):
             continue
 
-        name_str = f"[dim italic]{name} (disabled)[/dim italic]" if disabled else name
+        name_str = (
+            f"[dim italic]{escape(name)} (disabled)[/dim italic]"
+            if disabled else escape(name)
+        )
         table.add_row(str(i), name_str, fmt_any(from_zone), fmt_any(to_zone),
                       fmt_any(src_addr), fmt_any(dst_addr), fmt_any(src_user),
-                      fmt_any(service), auth_enforcement, log_setting)
+                      fmt_any(service), escape(auth_enforcement), escape(log_setting))
         added += 1
 
     if added:

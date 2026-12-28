@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._data import get_server_profiles
@@ -28,7 +29,8 @@ def render_server_profiles(vsys_root: Element | None, shared_root: Element | Non
         if not grep_row(grep, ptype, name, details):
             continue
 
-        table.add_row(ptype, name, server_count, details)
+        table.add_row(escape(ptype), escape(name), escape(server_count),
+                      escape(details))
         added += 1
 
     if added:

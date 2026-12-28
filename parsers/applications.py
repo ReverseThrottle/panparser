@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich.tree import Tree
 from rich import box
@@ -34,8 +35,8 @@ def render_applications(vsys_root: Element | None, shared_root: Element | None,
     for i, (scope, name, cat, subcat, tech, risk, ports) in enumerate(rows, 1):
         if grep_row(grep, name, cat, subcat, tech, ports):
             risk_markup = _risk_color(risk)
-            table.add_row(str(i), name, scope_label(scope), cat, subcat, tech,
-                          risk_markup, ports)
+            table.add_row(str(i), escape(name), scope_label(scope), escape(cat),
+                          escape(subcat), escape(tech), risk_markup, escape(ports))
             added += 1
 
     if added:
@@ -60,7 +61,7 @@ def render_application_groups(vsys_root: Element | None, shared_root: Element | 
         all_text = " ".join([name, *members])
         if not grep_row(grep, all_text):
             continue
-        label = f"[bold]{name}[/bold] [dim]{scope_label(scope)}[/dim]"
+        label = f"[bold]{escape(name)}[/bold] [dim]{scope_label(scope)}[/dim]"
         branch = tree.add(label)
         for m in members:
             branch.add(fmt_any(m))
@@ -100,7 +101,8 @@ def render_application_filters(vsys_root: Element | None, shared_root: Element |
     added = 0
     for scope, name, cat, subcat, tech, risk, char in rows:
         if grep_row(grep, name, cat, subcat, tech):
-            table.add_row(name, scope_label(scope), cat, subcat, tech, risk, char)
+            table.add_row(escape(name), scope_label(scope), escape(cat),
+                          escape(subcat), escape(tech), escape(risk), escape(char))
             added += 1
 
     if added:
@@ -121,4 +123,4 @@ def _extract_default_ports(entry: Element) -> str:
 def _risk_color(risk: str) -> str:
     colors = {"1": "green", "2": "green", "3": "yellow", "4": "red", "5": "bold red"}
     color = colors.get(risk, "white")
-    return f"[{color}]{risk}[/{color}]" if risk else ""
+    return f"[{color}]{escape(risk)}[/{color}]" if risk else ""

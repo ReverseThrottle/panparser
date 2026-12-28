@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._data import get_redist_profiles_with_family
@@ -25,7 +26,8 @@ def render_redist_profiles(network_root: Element | None, console, grep=None) -> 
             get_redist_profiles_with_family(network_root):
         if not grep_row(grep, vr_name, name, action, filter_type, filter_value, family):
             continue
-        table.add_row(vr_name, name, family, action, filter_type, filter_value)
+        table.add_row(escape(vr_name), escape(name), escape(family),
+                      escape(action), escape(filter_type), escape(filter_value))
         added += 1
 
     if added:

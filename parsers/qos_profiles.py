@@ -10,6 +10,7 @@ separate object.
 """
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -66,7 +67,8 @@ def render_qos_interface_profiles(network_root: Element | None, console, grep: s
         if not grep_row(grep, name, bw_type, egress_str, classes_str):
             continue
 
-        table.add_row(name, bw_type, egress_str, classes_str)
+        table.add_row(escape(name), escape(bw_type), escape(egress_str),
+                      escape(classes_str))
         added += 1
 
     if added:

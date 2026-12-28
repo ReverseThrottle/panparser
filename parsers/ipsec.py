@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -36,7 +37,8 @@ def render_ipsec_tunnels(network_root: Element | None, console, grep=None) -> No
         if not grep_row(grep, name, tunnel_iface, ike_gateway, ipsec_crypto):
             continue
 
-        table.add_row(name, tunnel_iface, ike_gateway, ipsec_crypto, monitor_enabled)
+        table.add_row(escape(name), escape(tunnel_iface), escape(ike_gateway),
+                      escape(ipsec_crypto), monitor_enabled)
         added += 1
 
     if added:

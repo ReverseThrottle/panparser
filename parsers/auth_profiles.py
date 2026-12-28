@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._data import get_auth_profiles
@@ -29,7 +30,8 @@ def render_auth_profiles(vsys_root: Element | None, shared_root: Element | None,
             continue
 
         mfa_markup = "[green]yes[/green]" if mfa_enabled == "yes" else "no"
-        table.add_row(name, method, mfa_markup, allow_list, user_domain)
+        table.add_row(escape(name), escape(method), mfa_markup,
+                      escape(allow_list), escape(user_domain))
         added += 1
 
     if added:

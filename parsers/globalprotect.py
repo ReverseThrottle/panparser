@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -35,7 +36,8 @@ def render_gp_gateways(vsys_root: Element | None, console, grep: str | None = No
             continue
 
         tm_markup = "[green]yes[/green]" if tunnel_mode == "yes" else "no"
-        table.add_row(name, ssl_profile, tm_markup, tunnel_iface, client_auth_count)
+        table.add_row(escape(name), escape(ssl_profile), tm_markup,
+                      escape(tunnel_iface), client_auth_count)
         added += 1
 
     if added:
@@ -71,7 +73,8 @@ def render_gp_portals(vsys_root: Element | None, console, grep: str | None = Non
         if not grep_row(grep, name, local_addr, ssl_profile):
             continue
 
-        table.add_row(name, local_addr, ssl_profile, client_auth_count)
+        table.add_row(escape(name), escape(local_addr), escape(ssl_profile),
+                      client_auth_count)
         added += 1
 
     if added:

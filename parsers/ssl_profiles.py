@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -32,7 +33,8 @@ def render_ssl_profiles(shared_root: Element | None, console, grep: str | None =
         if not grep_row(grep, name, certificate, min_ver, max_ver):
             continue
 
-        table.add_row(name, certificate, min_ver, max_ver)
+        table.add_row(escape(name), escape(certificate), escape(min_ver),
+                      escape(max_ver))
         added += 1
 
     if added:

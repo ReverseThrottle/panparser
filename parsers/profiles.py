@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
 from rich import box
@@ -44,7 +45,8 @@ def render_profiles(vsys_root: Element | None, shared_root: Element | None,
         added = 0
         for scope, name, desc, summary in rows:
             if grep_row(grep, name, desc, summary):
-                table.add_row(name, scope_label(scope), summary, desc)
+                table.add_row(escape(name), scope_label(scope),
+                              escape(summary), escape(desc))
                 added += 1
 
         if added:
