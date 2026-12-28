@@ -113,10 +113,24 @@ def test_writable_output_still_succeeds(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file permission check")
-def test_write_export_creates_file_with_0600_mode(tmp_path):
-    target = tmp_path / "export.json"
-    write_export({"meta": {}}, str(target))
+@pytest.mark.parametrize("umask", [0o022, 0o000], ids=["umask-022", "umask-000"])
+def test_write_export_creates_file_with_0600_mode(tmp_path, umask):
+    """Owner-only mode must hold under the common 022 umask and a zero umask.
+
+    A process umask of 077 would make even a naive open(..., \"w\") yield 0o600,
+    so the regression only bites when the test pins a permissive umask.
+    """
+    target = tmp_path / f"export-{umask:03o}.json"
+    payload = {"meta": {"hostname": "fw1"}}
+    old = os.umask(umask)
+    try:
+        write_export(payload, str(target))
+    finally:
+        os.umask(old)
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    text = target.read_text(encoding="utf-8")
+    assert text.lstrip().startswith("{")
+    assert '"hostname": "fw1"' in text
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file permission check")
@@ -144,3 +158,23 @@ def test_cli_export_creates_0600_file_and_preserves_0600_on_force(tmp_path):
     proc_force = _run_cli(str(config), "--output", str(target), "--force")
     assert proc_force.returncode == 0, proc_force.stderr.decode()
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permission check")
+def test_cli_export_0600_under_umask_022_preserves_content_and_exit(tmp_path):
+    """CLI --output must be 0o600 under umask 022, with unchanged content and exit 0."""
+    config = _write_config(tmp_path / "config.xml")
+    target = tmp_path / "cli-umask.json"
+    proc = subprocess.run(
+        [sys.executable, "-m", "panparser", str(config), "--output", str(target)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        timeout=60,
+        preexec_fn=lambda: os.umask(0o022),
+    )
+    assert proc.returncode == 0, proc.stderr.decode()
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    text = target.read_text(encoding="utf-8")
+    assert text.lstrip().startswith("{")
+    assert "host-00000" in text
+    assert "10.0.0.1/32" in text
