@@ -432,6 +432,25 @@ def test_ipsec_crypto_and_tunnels(roots):
     assert ("ipsec-vpn-1", "tunnel.1", "ike-gw-1", "ipsec-crypto-1", "yes") in rows
     # no tunnel-monitor element -> "no"
     assert ("ipsec-vpn-2", "tunnel.2", "ike-gw-cert", "", "no") in rows
+    # tunnel-monitor present with enable=no must not fail open as "yes"
+    assert ("ipsec-vpn-mon-off", "tunnel.3", "ike-gw-1", "", "no") in rows
+
+
+def test_ipsec_tunnel_monitor_reads_enable_child():
+    """Tunnel Monitor is tunnel-monitor/enable text, not element presence."""
+    net = ET.fromstring(
+        "<network><tunnel><ipsec>"
+        "<entry name='mon-yes'><tunnel-monitor><enable>yes</enable></tunnel-monitor></entry>"
+        "<entry name='mon-no'><tunnel-monitor><enable>no</enable></tunnel-monitor></entry>"
+        "<entry name='mon-empty'><tunnel-monitor/></entry>"
+        "<entry name='mon-absent'/>"
+        "</ipsec></tunnel></network>"
+    )
+    rows = {r[0]: r[4] for r in _data.get_ipsec_tunnels(net)}
+    assert rows["mon-yes"] == "yes"
+    assert rows["mon-no"] == "no"
+    assert rows["mon-empty"] == "no"
+    assert rows["mon-absent"] == "no"
 
 
 def test_globalprotect(roots):

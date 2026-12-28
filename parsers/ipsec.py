@@ -32,7 +32,9 @@ def render_ipsec_tunnels(network_root: Element | None, console, grep=None) -> No
         gw_entry = entry.find("auto-key/ike-gateway/entry")
         ike_gateway = gw_entry.get("name", "") if gw_entry is not None else ""
         ipsec_crypto = entry.findtext("auto-key/ipsec-crypto-profile") or ""
-        monitor_enabled = "yes" if entry.find("tunnel-monitor") is not None else "no"
+        monitor_enabled = (
+            "yes" if entry.findtext("tunnel-monitor/enable") == "yes" else "no"
+        )
 
         if not grep_row(grep, name, tunnel_iface, ike_gateway, ipsec_crypto):
             continue

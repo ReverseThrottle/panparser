@@ -1022,6 +1022,13 @@ tests/viewer_harness.py expectations.
                 <ike-gateway><entry name="ike-gw-cert"/></ike-gateway>
               </auto-key>
             </entry>
+            <entry name="ipsec-vpn-mon-off">
+              <tunnel-interface>tunnel.3</tunnel-interface>
+              <auto-key>
+                <ike-gateway><entry name="ike-gw-1"/></ike-gateway>
+              </auto-key>
+              <tunnel-monitor><enable>no</enable></tunnel-monitor>
+            </entry>
           </ipsec>
         </tunnel>
         <profiles>
