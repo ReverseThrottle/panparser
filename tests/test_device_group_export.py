@@ -14,7 +14,11 @@ import xml.etree.ElementTree as ET
 import pytest
 
 import panparser
-from parsers._devicegroup import DeviceGroupNotFoundError, resolve_device_group
+from parsers._devicegroup import (
+    DeviceGroupNotFoundError,
+    list_device_groups,
+    resolve_device_group,
+)
 
 PANORAMA = """
 <config version="11.0.0">
@@ -204,6 +208,39 @@ def test_resolve_unknown_device_group_raises():
     with pytest.raises(DeviceGroupNotFoundError) as excinfo:
         resolve_device_group(root, "Nope", root.find("shared"))
     assert excinfo.value.available == ["Campus", "Fairbanks", "Solo", "Orphan"]
+
+
+@pytest.mark.parametrize("xml", [
+    "<config><devices><entry name='d'><vsys><entry name='vsys1'/></vsys></entry></devices></config>",
+    "<config><devices><entry name='d'><device-group/></entry></devices></config>",
+])
+def test_resolve_unknown_device_group_when_none_present(xml):
+    root = ET.fromstring(xml)
+    with pytest.raises(DeviceGroupNotFoundError) as excinfo:
+        resolve_device_group(root, "Nope", None)
+    assert excinfo.value.device_group == "Nope"
+    assert excinfo.value.available == []
+    assert str(excinfo.value) == (
+        "device group 'Nope' not found; available: (none: no device groups in this config)"
+    )
+
+
+def test_list_device_groups():
+    assert list_device_groups(ET.fromstring(PANORAMA)) == [
+        "Campus", "Fairbanks", "Solo", "Orphan",
+    ]
+    fw = ET.fromstring(
+        "<config><devices><entry name='d'><vsys><entry name='vsys1'/></vsys></entry></devices></config>"
+    )
+    assert list_device_groups(fw) == []
+    empty = ET.fromstring(
+        "<config><devices><entry name='d'><device-group/></entry></devices></config>"
+    )
+    assert list_device_groups(empty) == []
+    direct = ET.fromstring(
+        "<config><device-group><entry name='Direct'/></device-group></config>"
+    )
+    assert list_device_groups(direct) == ["Direct"]
 
 
 def test_device_group_on_firewall_config_errors(monkeypatch, tmp_path, capsys):
