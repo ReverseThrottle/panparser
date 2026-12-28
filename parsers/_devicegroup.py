@@ -118,8 +118,7 @@ def resolve_device_group(config_root: Element, name: str,
     container = _dg_container(config_root)
     groups = {e.get("name"): e for e in container} if container is not None else {}
     if name not in groups:
-        raise DeviceGroupNotFoundError(name, list(
-            e.get("name", "") for e in container) if container is not None else [])
+        raise DeviceGroupNotFoundError(name, list_device_groups(config_root))
 
     chain: list[str] = []
     warnings: list[str] = []
