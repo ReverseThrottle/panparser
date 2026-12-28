@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -43,7 +44,12 @@ def render_routing(network_root: Element | None, console, grep: str | None = Non
     added = 0
     for vr_name, rname, dest, nexthop, iface, metric, admin_dist in rows:
         if grep_row(grep, vr_name, rname, dest, nexthop, iface):
-            table.add_row(vr_name, rname, dest, nexthop, iface, metric, admin_dist)
+            nexthop_markup = (
+                nexthop if nexthop == "[dim]discard[/dim]" else escape(nexthop)
+            )
+            table.add_row(escape(vr_name), escape(rname), escape(dest),
+                          nexthop_markup, escape(iface), escape(metric),
+                          escape(admin_dist))
             added += 1
 
     if added:

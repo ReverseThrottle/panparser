@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -38,7 +39,8 @@ def render_zone_protection(network_root: Element | None, console, grep: str | No
         def yn(v: str) -> str:
             return "[green]yes[/green]" if v == "yes" else "no"
 
-        table.add_row(name, flood_types, yn(discard_spoof), yn(discard_frag), yn(strict_ip))
+        table.add_row(escape(name), escape(flood_types), yn(discard_spoof),
+                      yn(discard_frag), yn(strict_ip))
         added += 1
 
     if added:

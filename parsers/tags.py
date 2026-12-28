@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import iter_entries, scope_label, grep_row
@@ -34,8 +35,12 @@ def render_tags(vsys_root: Element | None, shared_root: Element | None,
     added = 0
     for scope, name, color_val, color_label, comments in rows:
         if grep_row(grep, name, color_label, comments):
-            color_markup = f"[{color_label}]{color_label}[/]" if color_label else ""
-            table.add_row(name, scope_label(scope), color_markup, comments)
+            if color_val in PANOS_TAG_COLORS:
+                color_markup = f"[{color_label}]{escape(color_label)}[/]"
+            else:
+                color_markup = escape(color_label)
+            table.add_row(escape(name), scope_label(scope), color_markup,
+                          escape(comments))
             added += 1
 
     if added:

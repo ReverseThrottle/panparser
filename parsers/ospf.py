@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -46,7 +47,9 @@ def render_ospf_areas(network_root: Element | None, console, grep=None) -> None:
                 if not grep_row(grep, vr_name, area_id, iface_name, link_type):
                     continue
 
-                table.add_row(vr_name, area_id, iface_name, enabled, passive, metric, link_type)
+                table.add_row(escape(vr_name), escape(area_id), escape(iface_name),
+                              escape(enabled), escape(passive), escape(metric),
+                              escape(link_type))
                 added += 1
 
     if added:

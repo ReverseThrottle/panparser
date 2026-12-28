@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row, get_members, fmt_any, fmt_members, find_first
@@ -45,10 +46,14 @@ def render_nat_rules(vsys_root: Element | None, console, grep: str | None = None
         if not grep_row(grep, all_text):
             continue
 
-        name_markup = f"[dim italic]{name} (disabled)[/dim italic]" if disabled else name
+        name_markup = (
+            f"[dim italic]{escape(name)} (disabled)[/dim italic]"
+            if disabled else escape(name)
+        )
         table.add_row(
             str(i), name_markup, fmt_any(src_zones), fmt_any(dst_zones),
-            fmt_any(src_addrs), fmt_any(dst_addrs), dst_iface, nat_type, translated,
+            fmt_any(src_addrs), fmt_any(dst_addrs), escape(dst_iface),
+            escape(nat_type), translated,
         )
         added += 1
 
@@ -69,7 +74,7 @@ def _extract_nat_translation(rule: Element) -> tuple[str, str]:
         val = addr
         if port:
             val = f"{addr}:{port}" if addr else f":{port}"
-        parts.append(f"[cyan]dst-nat[/cyan] → {val}")
+        parts.append(f"[cyan]dst-nat[/cyan] → {escape(val)}")
 
     if src_nat is not None:
         for mode in ("dynamic-ip-and-port", "dynamic-ip", "static-ip"):
@@ -79,16 +84,16 @@ def _extract_nat_translation(rule: Element) -> tuple[str, str]:
                     iface_addr = el.find("interface-address")
                     if iface_addr is not None:
                         iface = iface_addr.findtext("interface") or ""
-                        parts.append(f"[green]DIPP[/green] ({iface})")
+                        parts.append(f"[green]DIPP[/green] ({escape(iface)})")
                     else:
                         pool = _get_pool(el)
-                        parts.append(f"[green]DIPP[/green] {pool}")
+                        parts.append(f"[green]DIPP[/green] {escape(pool)}")
                 elif mode == "dynamic-ip":
                     pool = _get_pool(el)
-                    parts.append(f"[green]dynamic-ip[/green] {pool}")
+                    parts.append(f"[green]dynamic-ip[/green] {escape(pool)}")
                 elif mode == "static-ip":
                     translated = el.findtext("translated-address") or ""
-                    parts.append(f"[green]static[/green] → {translated}")
+                    parts.append(f"[green]static[/green] → {escape(translated)}")
                 break
 
     nat_type = "src+dst" if src_nat is not None and dst_nat is not None else (

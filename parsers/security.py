@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row, get_members, fmt_any, fmt_members, find_first
@@ -53,15 +54,17 @@ def render_security_rules(vsys_root: Element | None, console, grep: str | None =
             continue
 
         color = ACTION_COLORS.get(action, "white")
-        action_markup = f"[{color}]{action}[/{color}]"
-        name_markup = f"[dim italic]{name}[/dim italic]" if disabled else name
-        if disabled:
-            name_markup = f"[dim italic]{name} (disabled)[/dim italic]"
+        action_markup = f"[{color}]{escape(action)}[/{color}]"
+        name_markup = (
+            f"[dim italic]{escape(name)} (disabled)[/dim italic]"
+            if disabled else escape(name)
+        )
+        profile_markup = profile if profile == "[dim]custom[/dim]" else escape(profile)
 
         table.add_row(
             str(i), name_markup, fmt_any(src_zones), fmt_any(dst_zones),
             fmt_any(src_addrs), fmt_any(dst_addrs), fmt_any(apps),
-            fmt_any(services), action_markup, profile,
+            fmt_any(services), action_markup, profile_markup,
         )
         added += 1
 

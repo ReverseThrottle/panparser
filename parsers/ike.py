@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row, get_members
@@ -49,7 +50,9 @@ def render_ike_gateways(network_root: Element | None, console, grep=None) -> Non
         if not grep_row(grep, name, peer_ip, local_ip, local_iface, auth_type, ike_version):
             continue
 
-        table.add_row(name, peer_ip, local_ip, local_iface, auth_type, ike_version, disabled)
+        table.add_row(escape(name), escape(peer_ip), escape(local_ip),
+                      escape(local_iface), escape(auth_type),
+                      escape(ike_version), escape(disabled))
         added += 1
 
     if added:
@@ -88,7 +91,8 @@ def render_ike_crypto(network_root: Element | None, console, grep=None) -> None:
         if not grep_row(grep, name, encryption, hash_, dh_group, lifetime):
             continue
 
-        table.add_row(name, encryption, hash_, dh_group, lifetime)
+        table.add_row(escape(name), escape(encryption), escape(hash_),
+                      escape(dh_group), escape(lifetime))
         added += 1
 
     if added:
@@ -127,7 +131,8 @@ def render_ipsec_crypto(network_root: Element | None, console, grep=None) -> Non
         if not grep_row(grep, name, esp_encryption, esp_auth, dh_group, lifetime):
             continue
 
-        table.add_row(name, esp_encryption, esp_auth, dh_group, lifetime)
+        table.add_row(escape(name), escape(esp_encryption), escape(esp_auth),
+                      escape(dh_group), escape(lifetime))
         added += 1
 
     if added:

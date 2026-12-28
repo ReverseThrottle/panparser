@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -65,8 +66,9 @@ def render_dhcp_servers(network_root: Element | None, console, grep: str | None 
     for name, mode, pool, gw_subnet, dns, lease, reserved in rows:
         if not grep_row(grep, name, mode, gw_subnet, dns):
             continue
-        table.add_row(name, mode, "\n".join(pool), gw_subnet, dns, lease,
-                      "\n".join(reserved))
+        table.add_row(escape(name), escape(mode), escape("\n".join(pool)),
+                      escape(gw_subnet), escape(dns), escape(lease),
+                      escape("\n".join(reserved)))
         added += 1
 
     if added:

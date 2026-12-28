@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row, get_members, fmt_any, fmt_members, find_first
@@ -50,10 +51,13 @@ def render_dos_rules(vsys_root: Element | None, console, grep: str | None = None
                         protection_type, action, log_setting):
             continue
 
-        name_markup = f"[dim italic]{name} (disabled)[/dim italic]" if disabled else name
+        name_markup = (
+            f"[dim italic]{escape(name)} (disabled)[/dim italic]"
+            if disabled else escape(name)
+        )
         table.add_row(str(i), name_markup, fmt_any(from_zone), fmt_any(to_zone),
                       fmt_any(src_addr), fmt_any(dst_addr), fmt_any(service),
-                      protection_type, action, log_setting)
+                      escape(protection_type), escape(action), escape(log_setting))
         added += 1
 
     if added:

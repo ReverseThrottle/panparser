@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -32,7 +33,8 @@ def render_monitor_profiles(network_root: Element | None, console, grep: str | N
         if not grep_row(grep, name, interval, threshold, action):
             continue
 
-        table.add_row(name, interval, threshold, action)
+        table.add_row(escape(name), escape(interval), escape(threshold),
+                      escape(action))
         added += 1
 
     if added:

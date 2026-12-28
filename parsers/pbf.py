@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row, get_members, fmt_any, fmt_members, find_first
@@ -53,9 +54,13 @@ def render_pbf_rules(vsys_root: Element | None, console, grep=None) -> None:
                         action, egress_iface or "", nexthop or ""):
             continue
 
-        name_markup = f"[dim italic]{name} (disabled)[/dim italic]" if disabled else name
+        name_markup = (
+            f"[dim italic]{escape(name)} (disabled)[/dim italic]"
+            if disabled else escape(name)
+        )
         table.add_row(str(i), name_markup, fmt_any(from_zone), fmt_any(src_addr), fmt_any(dst_addr),
-                      fmt_any(app), fmt_any(service), action, egress_iface or "", nexthop or "")
+                      fmt_any(app), fmt_any(service), escape(action),
+                      escape(egress_iface or ""), escape(nexthop or ""))
         added += 1
 
     if added:

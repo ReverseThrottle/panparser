@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row
@@ -36,7 +37,8 @@ def render_virtual_wires(network_root: Element | None, console, grep: str | None
     added = 0
     for name, iface1, iface2, tag_allowed, multi_vlan in rows:
         if grep_row(grep, name, iface1, iface2):
-            table.add_row(name, iface1, iface2, tag_allowed, multi_vlan)
+            table.add_row(escape(name), escape(iface1), escape(iface2),
+                          escape(tag_allowed), escape(multi_vlan))
             added += 1
 
     if added:

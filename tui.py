@@ -562,7 +562,10 @@ class PanosViewerApp(App):
             # Filter against plain-string representation of the row
             if needle and not any(needle in str(v).lower() for v in raw):
                 continue
-            display = row_fn(i, raw)
+            display = tuple(
+                cell if isinstance(cell, Text) else Text(str(cell))
+                for cell in row_fn(i, raw)
+            )
             dt.add_row(*display, key=str(i))
             added += 1
 

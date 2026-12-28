@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 
 
 def find_first(root: Element | None, *paths: str) -> Element | None:
@@ -47,10 +48,10 @@ def get_members(el: Element, path: str) -> list[str]:
 
 
 def fmt_any(value: str) -> str:
-    """Render 'any' in a distinct style."""
+    """Render 'any' in a distinct style, escaping untrusted text for Rich markup."""
     if value.strip() == "any":
         return "[dim italic]any[/dim italic]"
-    return value
+    return escape(value)
 
 
 def fmt_members(members: list[str]) -> str:

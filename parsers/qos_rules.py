@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import grep_row, get_members, fmt_any, fmt_members, find_first
@@ -48,9 +49,9 @@ def render_qos_rules(vsys_root: Element | None, console, grep=None) -> None:
                         app, service, action_class, schedule):
             continue
 
-        table.add_row(str(i), name, fmt_any(from_zone), fmt_any(to_zone),
+        table.add_row(str(i), escape(name), fmt_any(from_zone), fmt_any(to_zone),
                       fmt_any(src_addr), fmt_any(dst_addr), fmt_any(app), fmt_any(service),
-                      action_class, schedule)
+                      escape(action_class), escape(schedule))
         added += 1
 
     if added:

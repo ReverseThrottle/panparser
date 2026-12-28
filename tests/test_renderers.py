@@ -424,3 +424,131 @@ def test_renderer_modules_importable():
     """All renderer modules import cleanly (no side effects at import)."""
     for mod, *_ in RENDERERS:
         assert importlib.import_module(mod.__name__) is mod
+
+
+def test_rich_markup_escaped_in_address_and_group_renderers():
+    """Untrusted XML fields containing Rich markup/closing tags render literally
+    without raising MarkupError or stripping bracketed tokens."""
+    import xml.etree.ElementTree as ET
+
+    vsys = ET.fromstring(
+        "<entry name='vsys1'>"
+        "<address>"
+        "<entry name='host-[red]1[/bold]'>"
+        "<ip-netmask>10.0.0.1/32</ip-netmask>"
+        "<description>[/bold]boom [prod]</description>"
+        "</entry>"
+        "</address>"
+        "<address-group>"
+        "<entry name='grp-[/bold]1'>"
+        "<static><member>host-[red]1[/bold]</member></static>"
+        "<description>[/bold]boom [prod]</description>"
+        "</entry>"
+        "<entry name='grp-dyn'>"
+        "<dynamic><filter>[/bold]boom [prod]</filter></dynamic>"
+        "</entry>"
+        "</address-group>"
+        "</entry>"
+    )
+    addr_out = render_text(addresses.render_addresses, vsys, None)
+    assert "[/bold]boom [prod]" in addr_out
+    assert "host-[red]1[/bold]" in addr_out
+
+    grp_out = render_text(addresses.render_address_groups, vsys, None)
+    assert "[/bold]boom [prod]" in grp_out
+    assert "grp-[/bold]1" in grp_out
+    assert "host-[red]1[/bold]" in grp_out
+
+
+def test_rich_markup_escaped_in_rule_profile_and_tag_renderers():
+    """Security rules, services, profiles, tags, and zones escape untrusted
+    XML strings before passing to Rich."""
+    import xml.etree.ElementTree as ET
+
+    vsys = ET.fromstring(
+        "<entry name='vsys1'>"
+        "<service>"
+        "<entry name='svc-[red]1'>"
+        "<protocol><tcp><port>443</port></tcp></protocol>"
+        "<description>[/bold]boom [prod]</description>"
+        "</entry>"
+        "</service>"
+        "<service-group>"
+        "<entry name='sgrp-[/bold]1'>"
+        "<members><member>svc-[red]1</member></members>"
+        "<description>[/bold]boom [prod]</description>"
+        "</entry>"
+        "</service-group>"
+        "<tag>"
+        "<entry name='tag-[/bold]1'>"
+        "<color>[/bold]badcolor</color>"
+        "<comments>[/bold]boom [prod]</comments>"
+        "</entry>"
+        "</tag>"
+        "<profiles>"
+        "<virus>"
+        "<entry name='av-[/bold]1'>"
+        "<description>[/bold]boom [prod]</description>"
+        "</entry>"
+        "</virus>"
+        "</profiles>"
+        "<zone>"
+        "<entry name='zone-[/bold]1'>"
+        "<network><layer3><member>eth1/1-[prod]</member></layer3></network>"
+        "<zone-protection-profile>zpp-[/bold]</zone-protection-profile>"
+        "<log-setting>log-[red]</log-setting>"
+        "</entry>"
+        "</zone>"
+        "<rulebase><security><rules>"
+        "<entry name='rule-[/bold]1'>"
+        "<disabled>yes</disabled>"
+        "<from><member>zone-[/bold]1</member></from>"
+        "<to><member>any</member></to>"
+        "<source><member>host-[prod]</member></source>"
+        "<destination><member>any</member></destination>"
+        "<application><member>web-[red]</member></application>"
+        "<service><member>svc-[/bold]</member></service>"
+        "<action>allow</action>"
+        "<profile-setting><group><member>pg-[/bold]1</member></group></profile-setting>"
+        "</entry>"
+        "</rules></security></rulebase>"
+        "</entry>"
+    )
+    assert "[/bold]boom [prod]" in render_text(services.render_services, vsys, None)
+    assert "[/bold]boom [prod]" in render_text(services.render_service_groups, vsys, None)
+    tag_out = render_text(tags.render_tags, vsys, None)
+    assert "[/bold]boom [prod]" in tag_out
+    assert "[/bold]badcolor" in tag_out
+    assert "[/bold]boom [prod]" in render_text(profiles.render_profiles, vsys, None)
+    zone_out = render_text(zones.render_zones, vsys)
+    assert "zone-[/bold]1" in zone_out
+    assert "eth1/1-[prod]" in zone_out
+    sec_out = render_text(security.render_security_rules, vsys)
+    assert "rule-[/bold]1 (disabled)" in sec_out
+    assert "pg-[/bold]1" in sec_out
+
+
+def test_cli_panel_escapes_grep_and_config_path_markup(tmp_path, monkeypatch, capsys):
+    """CLI header Panel must escape untrusted paths and --grep arguments."""
+    import sys
+    import panparser
+
+    cfg = tmp_path / "cfg-[red][prod].xml"
+    cfg.write_text(
+        "<config><devices><entry name='d'><vsys><entry name='vsys1'>"
+        "<address><entry name='h1'><ip-netmask>10.0.0.1/32</ip-netmask>"
+        "<description>[/bold]boom [prod]</description></entry></address>"
+        "</entry></vsys></entry></devices></config>",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr(
+        sys, "argv",
+        ["panparser", cfg.name, "-s", "addresses", "--grep", "[/bold]boom", "--no-color"],
+    )
+    panparser.main()
+    out = capsys.readouterr().out
+    assert "cfg-[red][prod].xml" in out
+    assert "grep: [/bold]boom" in out
+    assert "[/bold]boom [prod]" in out

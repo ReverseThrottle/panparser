@@ -1,5 +1,6 @@
 from __future__ import annotations
 from xml.etree.ElementTree import Element
+from rich.markup import escape
 from rich.table import Table
 from rich import box
 from ._helpers import get_members, grep_row
@@ -32,7 +33,7 @@ def render_vlans(network_root: Element | None, console, grep: str | None = None)
     added = 0
     for name, svi, members in rows:
         if grep_row(grep, name, svi, members):
-            table.add_row(name, svi, members)
+            table.add_row(escape(name), escape(svi), escape(members))
             added += 1
 
     if added:
