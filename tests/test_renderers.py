@@ -133,7 +133,7 @@ RENDERERS = [
      ["mon-default"],
      "No network configuration found."),
     (nat, nat.render_nat_rules, "v",
-     ["nat-dipp-iface", "nat-static", "nat-dst", "nat-none"],
+     ["nat-dipp-iface", "nat-static", "nat-dst", "nat-dyn-dst", "nat-none"],
      "No vsys configuration found."),
     (ospf, ospf.render_ospf_areas, "n",
      ["vr-default", "0.0.0.0", "ethernet1/1", "loopback.5"],
@@ -301,6 +301,53 @@ def test_profiles_renderer_decryption_and_dns_security_both_scopes():
     shared_only = render_text(profiles.render_profiles, None, shared)
     assert "decrypt-shared" in shared_only and "dns-shared" in shared_only
     assert "decrypt-profile" not in shared_only and "dns-default" not in shared_only
+
+
+def test_nat_renderer_dynamic_destination_translation():
+    """CLI NAT renderer classifies and displays <dynamic-destination-translation>
+    rules identically to static <destination-translation>, with static winning
+    when both containers exist."""
+    import xml.etree.ElementTree as ET
+
+    # Shared fixture rule: DIPP + dynamic-destination-translation -> src+dst
+    sample_out = render_text(
+        nat.render_nat_rules, *sample_roots_for("v"), grep="nat-dyn-dst",
+    )
+    assert "nat-dyn-dst" in sample_out
+    assert "src+dst" in sample_out
+    assert "src-nat" not in sample_out
+    assert "dst-nat → 10.25.36.72" in sample_out
+    assert "DIPP (ethernet1/1)" in sample_out
+    assert sample_out.index("dst-nat → 10.25.36.72") < sample_out.index("DIPP (ethernet1/1)")
+
+    # Dynamic-only with port, and static-vs-dynamic precedence
+    vsys = ET.fromstring(
+        "<vsys><rulebase><nat><rules>"
+        "<entry name='dyn-only'>"
+        "<dynamic-destination-translation>"
+        "<translated-address>10.25.36.72</translated-address>"
+        "<translated-port>8443</translated-port>"
+        "</dynamic-destination-translation>"
+        "</entry>"
+        "<entry name='both-dst'>"
+        "<destination-translation>"
+        "<translated-address>10.1.1.10</translated-address>"
+        "</destination-translation>"
+        "<dynamic-destination-translation>"
+        "<translated-address>10.25.36.99</translated-address>"
+        "</dynamic-destination-translation>"
+        "</entry>"
+        "</rules></nat></rulebase></vsys>"
+    )
+    dyn_out = render_text(nat.render_nat_rules, vsys, grep="dyn-only")
+    assert "dyn-only" in dyn_out
+    assert "dst-nat → 10.25.36.72:8443" in dyn_out
+    assert "src-nat" not in dyn_out
+    assert "none" not in dyn_out
+
+    both_out = render_text(nat.render_nat_rules, vsys, grep="both-dst")
+    assert "dst-nat → 10.1.1.10" in both_out
+    assert "10.25.36.99" not in both_out
 
 
 def test_redist_renderer_shows_both_families():
