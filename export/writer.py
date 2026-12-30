@@ -505,6 +505,17 @@ def build_export(
                     "message": note,
                 })
 
+    # DoS rules: a rule defining both <aggregate> and <classified> keeps
+    # only aggregate (SCM oneOf); surface the dropped classified content
+    # the same way the profile-family notes above are surfaced.
+    for rule in dos_protection_rules:
+        for note in rule.get("_migration_notes", []):
+            warnings.append({
+                "severity": "warn",
+                "object_path": f"policy/dos_protection_rules/{rule['name']}",
+                "message": note,
+            })
+
     custom_applications     = export_custom_applications(vsys_root, shared_root)
     application_filters     = export_application_filters(
         vsys_root, shared_root, warnings=warnings

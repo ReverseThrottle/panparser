@@ -2880,6 +2880,40 @@ def export_dos_protection_profiles(vsys_root, shared_root=None) -> list[dict]:
     return out
 
 
+def _dos_both_modes_note(cls_el: Element) -> str:
+    """Migration note for a DoS rule that defines both protection modes.
+
+    Names everything the dropped <classified> block carried — profile,
+    classification criteria, and rate thresholds — so an operator can
+    recreate it manually in SCM.
+    """
+    parts: list[str] = []
+    profile = cls_el.findtext("profile")
+    if profile:
+        parts.append(f"profile '{profile}'")
+    criteria = cls_el.find("classification-criteria")
+    if criteria is not None:
+        for child in criteria:
+            text = (child.text or "").strip()
+            if text:
+                parts.append(f"classification-criteria {child.tag} '{text}'")
+            else:
+                parts.append(f"classification-criteria {child.tag}")
+    for rate_key in ("alarm-rate", "activate-rate", "maximal-rate"):
+        val = cls_el.findtext(rate_key)
+        if val is not None:
+            parts.append(f"{rate_key} {val}")
+    head = (
+        "SCM DoS rules carry one protection mode (aggregate OR "
+        "classified, oneOf); this rule defines both. Keeping "
+        "'aggregate'; "
+    )
+    tail = ". Recreate the classified settings manually in SCM."
+    if parts:
+        return head + "dropped 'classified': " + ", ".join(parts) + tail
+    return head + "dropped 'classified'." + tail
+
+
 def export_dos_protection_rules(vsys_root) -> list[dict]:
     """Export DoS protection rules from the vsys rulebase."""
     out = []
@@ -2919,7 +2953,11 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
         else:
             d["action"] = {"deny": {}}
 
-        # protection: aggregate or classified
+        # protection: SCM's DoS rule API models protection as oneOf
+        # aggregate | classified (pan-scm-sdk 0.14.0), so a rule defining
+        # both PAN-OS modes can only carry one. Precedence: aggregate
+        # (pre-existing behavior); the dropped classified content is
+        # recorded as a migration note instead of vanishing silently.
         prot_el = rule.find("protection")
         if prot_el is not None:
             agg_el = prot_el.find("aggregate")
@@ -2930,6 +2968,10 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
                 if profile_name:
                     prot["aggregate"]["profile"] = profile_name
                 d["protection"] = prot
+                if cls_el is not None:
+                    d.setdefault("_migration_notes", []).append(
+                        _dos_both_modes_note(cls_el)
+                    )
             elif cls_el is not None:
                 profile_name = cls_el.findtext("profile") or ""
                 prot = {"classified": {}}
