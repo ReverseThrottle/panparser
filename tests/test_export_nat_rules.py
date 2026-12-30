@@ -192,6 +192,34 @@ class TestExportNatRules:
         rule = export_nat_rules(_vsys(_rule("<destination-translation/>")))[0]
         assert "destination_translation" not in rule
 
+    def test_destination_translation_dynamic_form(self):
+        # PAN-OS emits <dynamic-destination-translation> (with the same
+        # <translated-address> child) instead of <destination-translation>
+        # for dynamic destination NAT — e.g. UTURN_OWL_Allin1 in
+        # uaf-core-fw-20261221.xml. It must export like the static form.
+        inner = """
+        <dynamic-destination-translation>
+          <translated-address>10.25.36.72</translated-address>
+        </dynamic-destination-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner)))[0]
+        assert rule["destination_translation"] == {"translated_address": "10.25.36.72"}
+
+    def test_destination_translation_static_wins_when_both_present(self):
+        # PAN-OS emits at most one of the two containers per rule, but if
+        # both are ever present the static <destination-translation> wins
+        # (precedence locked here so a future refactor can't silently flip it).
+        inner = """
+        <destination-translation>
+          <translated-address>10.1.2.3</translated-address>
+        </destination-translation>
+        <dynamic-destination-translation>
+          <translated-address>10.9.9.9</translated-address>
+        </dynamic-destination-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner)))[0]
+        assert rule["destination_translation"] == {"translated_address": "10.1.2.3"}
+
     def test_combined_source_and_destination_translation(self):
         inner = """
         <source-translation>
@@ -220,3 +248,47 @@ class TestExportNatRules:
         """
         out = export_nat_rules(_vsys(xml))
         assert [r["name"] for r in out] == ["legacy-nat"]
+
+
+# ── build_export integration: UTURN_OWL_Allin1 shape ─────────────────────────
+
+def test_build_export_carries_dynamic_destination_translation():
+    # End-to-end check that the dynamic form survives build_export wiring,
+    # using the exact container shape of UTURN_OWL_Allin1 from
+    # uaf-core-fw-20261221.xml (source-translation + dynamic
+    # destination-translation, no static destination-translation).
+    from export.writer import build_export
+
+    vsys_xml = """
+    <rulebase><nat><rules>
+      <entry name="UTURN_OWL_Allin1">
+        <source-translation>
+          <dynamic-ip-and-port>
+            <translated-address><member>egress-pool</member></translated-address>
+          </dynamic-ip-and-port>
+        </source-translation>
+        <dynamic-destination-translation>
+          <translated-address>10.25.36.72</translated-address>
+        </dynamic-destination-translation>
+        <to><member>untrust</member></to>
+        <from><member>trust</member></from>
+        <source><member>any</member></source>
+        <destination><member>any</member></destination>
+        <service>any</service>
+        <description>UTURN</description>
+        <tag><member>owl</member></tag>
+      </entry>
+    </rules></nat></rulebase>
+    """
+    data = build_export(
+        ET.fromstring("<config version='11.1.0'/>"),
+        ET.fromstring(f"<vsys>{vsys_xml}</vsys>"),
+        None,
+        ET.fromstring("<network/>"),
+        "test.xml",
+        "vsys1",
+    )
+    nat_rules = data["policy"]["nat_rules"]
+    assert len(nat_rules) == 1
+    rule = nat_rules[0]
+    assert rule["destination_translation"] == {"translated_address": "10.25.36.72"}
