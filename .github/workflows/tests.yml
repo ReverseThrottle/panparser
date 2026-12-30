@@ -28,14 +28,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      # Install from requirements.txt (not `pip install -e .`) so this works
-      # regardless of whether packaging (#71) lands. pan-scm-sdk is pinned so
-      # the 7 SDK contract tests always execute instead of silently skipping.
+      # Install from the hash-pinned CI lockfile (not `pip install -e .` or
+      # unpinned requirements.txt) so CI resolves deterministically with
+      # SHA-256 verification and pan-scm-sdk stays pinned for the contract
+      # tests. tests/test_ci_workflow.py guards lockfile/requirements sync.
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pytest "pan-scm-sdk==0.14.0"
+        run: python -m pip install --require-hashes -r .github/requirements-ci.txt
 
       # pytest.importorskip("scm") skips only when the import fails; proving
       # the import here makes silent contract-test skips impossible in CI.
@@ -60,16 +58,13 @@ jobs:
         with:
           python-version: "3.10"
 
-      # Derive the pins from requirements.txt (>= rewritten to ==) instead of
-      # hardcoding a second copy — the floors stay in sync with the declared
-      # support surface by construction.
+      # Install the exact declared dependency floors from the hash-pinned
+      # lockfile; tests/test_ci_workflow.py fails if requirements.txt floors
+      # drift from .github/requirements-floors.txt.
       - name: Install exact declared dependency floors
         run: |
-          python -m pip install --upgrade pip
-          sed 's/>=/==/g' requirements.txt > "$RUNNER_TEMP/floors.txt"
-          pip install -r "$RUNNER_TEMP/floors.txt"
-          pip install pytest "pan-scm-sdk==0.14.0"
-          pip list | grep -Ei '^(rich|textual) '
+          python -m pip install --require-hashes -r .github/requirements-floors.txt
+          python -m pip list | grep -Ei '^(rich|textual) '
 
       - name: Verify pan-scm-sdk is importable
         run: python -c "import scm"

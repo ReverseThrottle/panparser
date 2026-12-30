@@ -401,8 +401,9 @@ Or run the repo `Makefile` target (configured by `pytest.ini`), which invokes
 make test
 ```
 
-- The `pan-scm-sdk` pin must track `.github/workflows/tests.yml` — a regression
-  test (`tests/test_readme_install.py`) fails if the two drift apart.
+- The `pan-scm-sdk` pin must track the CI lockfiles (`.github/requirements-ci.txt`
+  and `.github/requirements-floors.txt`) — a regression test
+  (`tests/test_readme_install.py`) fails if they drift apart.
 - Without `pan-scm-sdk` installed, the 7 SDK contract tests **skip** instead of
   running; `-rs` makes those skips visible in the summary.
 - CI runs the suite on Python 3.10, 3.11, 3.12, 3.13 and 3.14, guarding the
