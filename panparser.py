@@ -372,6 +372,14 @@ class _ViewerConsole(Console):
         _exit_on_broken_pipe()
 
 
+def _is_real_dir(path: str) -> bool:
+    """Return True if path is an actual directory (not a symlink to one)."""
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 def main() -> None:
     args = parse_args()
     if args.normalize_names and not args.output:
@@ -416,7 +424,7 @@ def main() -> None:
         # raise, caught below as a clean boundary error (issue #99).
         if (
             os.path.lexists(args.output)
-            and not os.path.isdir(args.output)
+            and not _is_real_dir(args.output)
             and not args.force
         ):
             print(
@@ -444,7 +452,7 @@ def main() -> None:
         try:
             write_export(data, args.output, force=args.force)
         except FileExistsError as e:
-            if not args.force and not os.path.isdir(args.output):
+            if not args.force and not _is_real_dir(args.output):
                 print(
                     f"Error: '{args.output}' already exists. Use --force to overwrite.",
                     file=sys.stderr,

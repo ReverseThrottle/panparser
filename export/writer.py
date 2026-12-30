@@ -1292,40 +1292,52 @@ def _sanitize_terminal_text(value: object) -> str:
 def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
     """Write the export dict as indented JSON to output_path with 0o600 permissions.
 
-    Symlink-safe (CWE-59/61): ``output_path`` itself is never opened. A fresh
-    0o600 temporary file in the destination directory is filled, fsynced, then
-    ``os.replace()`` swaps it into place — so a symlink planted at
-    ``output_path`` is replaced by the export file instead of being followed,
-    and its target is never created or truncated. Without ``force``, an
-    existing destination — regular file, directory, or symlink, dangling or
-    not — raises ``FileExistsError`` (checked via ``lstat``, which a dangling
-    link still satisfies, so the overwrite guard cannot be bypassed with one).
+    Symlink-safe (CWE-59/61): the export is written and fsynced to a fresh
+    0o600 sibling temporary file in the destination directory, then published
+    without following symlinks at ``output_path``. Without ``force``, an
+    existing destination (regular file or symlink, dangling or not) raises
+    ``FileExistsError``, a directory raises ``IsADirectoryError``, and
+    publishing uses atomic ``os.link`` so a racing file or symlink cannot be
+    overwritten. With ``force``, non-symlink files keep the read-only
+    ``PermissionError`` contract via an ``O_NOFOLLOW`` probe, and
+    ``os.replace()`` atomically swaps a regular file or symlink at
+    ``output_path`` without ever following or touching the link target.
     """
-    if not force:
-        # lstat, not exists: a dangling symlink still counts as existing, so
-        # the overwrite guard cannot be bypassed with a planted link.
-        try:
-            os.lstat(output_path)
-        except FileNotFoundError:
-            pass
-        else:
+    try:
+        st = os.lstat(output_path)
+    except FileNotFoundError:
+        st = None
+
+    if st is not None:
+        if stat.S_ISDIR(st.st_mode):
+            raise IsADirectoryError(
+                errno.EISDIR, os.strerror(errno.EISDIR), output_path,
+            )
+        if not force:
             raise FileExistsError(
                 errno.EEXIST,
                 "export destination already exists",
                 output_path,
             )
-    else:
-        # --force keeps the pre-existing writability contract for
-        # non-symlink destinations: a read-only file stays a clean
-        # PermissionError (issue #99), not a silent swap. Symlinks are
-        # replaced outright below — never followed — so they skip the gate.
-        try:
-            st = os.lstat(output_path)
-        except FileNotFoundError:
-            st = None
-        if st is not None and not stat.S_ISLNK(st.st_mode):
-            probe_fd = os.open(output_path, os.O_WRONLY)
-            os.close(probe_fd)
+        if not stat.S_ISLNK(st.st_mode):
+            # --force keeps the pre-existing writability contract for
+            # non-symlink destinations: a read-only file stays a clean
+            # PermissionError (issue #99), not a silent swap. O_NOFOLLOW
+            # prevents following a symlink raced into place after lstat;
+            # O_NONBLOCK avoids hanging on a FIFO.
+            probe_flags = (
+                os.O_WRONLY
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0)
+            )
+            try:
+                probe_fd = os.open(output_path, probe_flags)
+            except OSError as exc:
+                if exc.errno not in (errno.ELOOP, errno.EMLINK, errno.ENOENT):
+                    raise
+            else:
+                os.close(probe_fd)
+
     directory = os.path.dirname(output_path) or "."
     fd, tmp_path = tempfile.mkstemp(
         prefix=".panparser-export-", suffix=".tmp", dir=directory,
@@ -1339,8 +1351,32 @@ def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
             fh.write("\n")
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_path, output_path)
-        tmp_path = None
+        if force:
+            os.replace(tmp_path, output_path)
+            tmp_path = None
+        else:
+            try:
+                os.link(tmp_path, output_path)
+            except OSError as exc:
+                unsupported = tuple(
+                    getattr(errno, name)
+                    for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV")
+                    if hasattr(errno, name)
+                )
+                if exc.errno not in unsupported:
+                    raise
+                try:
+                    os.lstat(output_path)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise FileExistsError(
+                        errno.EEXIST,
+                        "export destination already exists",
+                        output_path,
+                    ) from exc
+                os.replace(tmp_path, output_path)
+                tmp_path = None
     finally:
         if fd >= 0:
             os.close(fd)

@@ -121,6 +121,105 @@ def test_serialization_failure_leaves_previous_export_intact(tmp_path):
                      str(target), force=True)
 
     assert target.read_text(encoding="utf-8") == previous
+    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlinks")
+def test_force_false_toctou_race_does_not_overwrite_planted_symlink(
+    tmp_path, monkeypatch
+):
+    """If a symlink appears mid-write, force=False must fail atomically."""
+    import export.writer as writer_mod
+
+    victim = tmp_path / "never-created.json"
+    out = tmp_path / "out.json"
+    real_dump = writer_mod.json.dump
+
+    def racing_dump(*args, **kwargs):
+        out.symlink_to(victim)
+        return real_dump(*args, **kwargs)
+
+    monkeypatch.setattr(writer_mod.json, "dump", racing_dump)
+
+    with pytest.raises(FileExistsError):
+        write_export({"meta": {"hostname": "fw1"}}, str(out), force=False)
+
+    assert out.is_symlink()
+    assert not victim.exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlinks")
+def test_force_true_writability_probe_uses_nofollow_on_toctou_race(
+    tmp_path, monkeypatch
+):
+    """If output_path flips to a symlink after lstat, force=True must not follow it."""
+    import export.writer as writer_mod
+
+    victim = tmp_path / "never-created.json"
+    target = tmp_path / "out.json"
+    target.write_text('{"old": true}', encoding="utf-8")
+    real_lstat = writer_mod.os.lstat
+    raced = False
+
+    def racing_lstat(path, *args, **kwargs):
+        nonlocal raced
+        st = real_lstat(path, *args, **kwargs)
+        if not raced and os.fspath(path) == str(target):
+            raced = True
+            target.unlink()
+            target.symlink_to(victim)
+        return st
+
+    monkeypatch.setattr(writer_mod.os, "lstat", racing_lstat)
+
+    write_export({"meta": {"hostname": "fw1"}}, str(target), force=True)
+
+    assert not target.is_symlink()
+    assert stat.S_ISREG(target.stat().st_mode)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert not victim.exists()
+    assert '"hostname": "fw1"' in target.read_text(encoding="utf-8")
+
+
+def test_write_export_directory_without_force_raises_is_a_directory(tmp_path):
+    """A directory destination raises IsADirectoryError even with force=False."""
+    directory = tmp_path / "somedir"
+    directory.mkdir()
+
+    with pytest.raises(IsADirectoryError):
+        write_export({"meta": {}}, str(directory), force=False)
+
+    assert list(directory.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlinks")
+def test_cli_symlink_to_directory_hits_overwrite_guard_and_force_replaces_link(
+    tmp_path,
+):
+    """A symlink to a directory is a symlink, not a directory: guard advises --force,
+    and --force replaces the link while leaving the target directory intact."""
+    config = _write_config(tmp_path / "config.xml")
+    real_dir = tmp_path / "real-dir"
+    real_dir.mkdir()
+    sentinel = real_dir / "keep.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+    link = tmp_path / "out.json"
+    link.symlink_to(real_dir)
+
+    proc = _run_cli(str(config), "--output", str(link))
+    stderr = proc.stderr.decode()
+    assert proc.returncode == 1, stderr
+    assert "already exists. Use --force to overwrite." in stderr
+    assert link.is_symlink()
+
+    proc_force = _run_cli(str(config), "--output", str(link), "--force")
+    assert proc_force.returncode == 0, proc_force.stderr.decode()
+    assert not link.is_symlink()
+    assert stat.S_ISREG(link.stat().st_mode)
+    assert stat.S_IMODE(link.stat().st_mode) == 0o600
+    assert real_dir.is_dir()
+    assert sentinel.read_text(encoding="utf-8") == "keep"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX symlinks")
