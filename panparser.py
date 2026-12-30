@@ -409,11 +409,13 @@ def main() -> None:
     # --output: write JSON export and exit; do not start the display pipeline
     if args.output:
         from export.writer import NameCollisionError, build_export, write_export
-        # Overwrite guard applies to existing files only. A directory is never
-        # overwriteable, so don't advise --force for it — let write_export raise
-        # IsADirectoryError, caught below as a clean boundary error (issue #99).
+        # Overwrite guard applies to existing destinations only. lexists (not
+        # exists) so a dangling symlink at the output path still trips the
+        # guard instead of passing to write_export (CWE-59). A directory is
+        # never overwriteable, so don't advise --force for it — let write_export
+        # raise, caught below as a clean boundary error (issue #99).
         if (
-            os.path.exists(args.output)
+            os.path.lexists(args.output)
             and not os.path.isdir(args.output)
             and not args.force
         ):

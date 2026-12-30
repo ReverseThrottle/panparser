@@ -1,9 +1,12 @@
 """Export PAN-OS config to SCM-shaped JSON."""
 from __future__ import annotations
 
+import errno
 import json
 import os
+import stat
 import sys
+import tempfile
 import unicodedata
 from datetime import datetime, timezone
 from xml.etree.ElementTree import Element
@@ -1287,9 +1290,46 @@ def _sanitize_terminal_text(value: object) -> str:
 
 
 def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
-    """Write the export dict as indented JSON to output_path with 0o600 permissions."""
-    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
-    fd = os.open(output_path, flags, 0o600)
+    """Write the export dict as indented JSON to output_path with 0o600 permissions.
+
+    Symlink-safe (CWE-59/61): ``output_path`` itself is never opened. A fresh
+    0o600 temporary file in the destination directory is filled, fsynced, then
+    ``os.replace()`` swaps it into place — so a symlink planted at
+    ``output_path`` is replaced by the export file instead of being followed,
+    and its target is never created or truncated. Without ``force``, an
+    existing destination — regular file, directory, or symlink, dangling or
+    not — raises ``FileExistsError`` (checked via ``lstat``, which a dangling
+    link still satisfies, so the overwrite guard cannot be bypassed with one).
+    """
+    if not force:
+        # lstat, not exists: a dangling symlink still counts as existing, so
+        # the overwrite guard cannot be bypassed with a planted link.
+        try:
+            os.lstat(output_path)
+        except FileNotFoundError:
+            pass
+        else:
+            raise FileExistsError(
+                errno.EEXIST,
+                "export destination already exists",
+                output_path,
+            )
+    else:
+        # --force keeps the pre-existing writability contract for
+        # non-symlink destinations: a read-only file stays a clean
+        # PermissionError (issue #99), not a silent swap. Symlinks are
+        # replaced outright below — never followed — so they skip the gate.
+        try:
+            st = os.lstat(output_path)
+        except FileNotFoundError:
+            st = None
+        if st is not None and not stat.S_ISLNK(st.st_mode):
+            probe_fd = os.open(output_path, os.O_WRONLY)
+            os.close(probe_fd)
+    directory = os.path.dirname(output_path) or "."
+    fd, tmp_path = tempfile.mkstemp(
+        prefix=".panparser-export-", suffix=".tmp", dir=directory,
+    )
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
@@ -1297,9 +1337,18 @@ def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
             fd = -1
             json.dump(data, fh, indent=2, ensure_ascii=False)
             fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, output_path)
+        tmp_path = None
     finally:
         if fd >= 0:
             os.close(fd)
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
     meta = data.get("meta", {})
     objs = data.get("objects", {})
