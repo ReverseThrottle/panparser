@@ -1110,7 +1110,7 @@ def _get_bgp_export(
     rr_container = bgp_el.find("redist-rules")
     if rr_container is not None:
         for rr in rr_container.findall("entry"):
-            base["redist_rules"].append({
+            rule: dict = {
                 "name": rr.get("name", ""),
                 "address_family_identifier": (
                     rr.findtext("address-family-identifier") or "ipv4"
@@ -1120,7 +1120,26 @@ def _get_bgp_export(
                 "set_origin": rr.findtext("set-origin") or "",
                 "set_med": rr.findtext("set-med") or "",
                 "metric": rr.findtext("metric") or "",
-            })
+            }
+            local_pref = rr.findtext("set-local-preference")
+            if local_pref:
+                try:
+                    rule["set_local_preference"] = int(local_pref)
+                except ValueError:
+                    pass
+            as_path_limit = rr.findtext("set-as-path-limit")
+            if as_path_limit:
+                try:
+                    rule["set_as_path_limit"] = int(as_path_limit)
+                except ValueError:
+                    pass
+            set_community = get_members(rr, "set-community/member")
+            if set_community:
+                rule["set_community"] = set_community
+            set_extended_community = get_members(rr, "set-extended-community/member")
+            if set_extended_community:
+                rule["set_extended_community"] = set_extended_community
+            base["redist_rules"].append(rule)
 
     # VR-level redistribution profiles — IPv4 profiles must become separate
     # SCM objects. IPv6 profiles have no SCM representation at the pinned

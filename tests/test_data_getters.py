@@ -651,11 +651,31 @@ def test_vr_export_full(roots):
     assert peer2["local_ip"] == "" and peer2["local_interface"] == "loopback.5"
     # interface-only local binding (not bare "loopback") emits a migration note
     assert any("peer-2" in n and "local_ip" in n for n in notes)
-    assert bgp["redist_rules"] == [{
-        "name": "rr-static", "address_family_identifier": "ipv4",
-        "route_table": "unicast", "enable": True, "set_origin": "igp",
-        "set_med": "", "metric": "5",
-    }]
+    assert bgp["redist_rules"] == [
+        {
+            "name": "rr-static", "address_family_identifier": "ipv4",
+            "route_table": "unicast", "enable": True, "set_origin": "igp",
+            "set_med": "", "metric": "5",
+        },
+        {
+            "name": "rr-full", "address_family_identifier": "ipv4",
+            "route_table": "unicast", "enable": True, "set_origin": "igp",
+            "set_med": "100", "metric": "5",
+            "set_local_preference": 200,
+            "set_as_path_limit": 10,
+            "set_community": ["65000:100", "no-export"],
+            "set_extended_community": ["0x0002fde800000001"],
+        },
+    ]
+    rr_static, rr_full = bgp["redist_rules"]
+    expected_base_keys = [
+        "name", "address_family_identifier", "route_table", "enable",
+        "set_origin", "set_med", "metric",
+    ]
+    assert list(rr_static.keys()) == expected_base_keys
+    assert list(rr_full.keys())[:7] == expected_base_keys
+    assert type(rr_full["set_local_preference"]) is int
+    assert type(rr_full["set_as_path_limit"]) is int
     rps = {p["name"]: p for p in bgp["redist_profiles"]}
     assert rps["rp-static"] == {
         "name": "rp-static", "priority": 1, "action": "redist",
@@ -766,3 +786,52 @@ def test_vr_export_ecmp_child_tag_algorithm():
     vr = _data.get_virtual_routers_export(net)[0]
     # no <enable> under ecmp -> != "no" -> True; hyphens normalized
     assert vr["ecmp"] == {"enable": True, "max_paths": None, "algorithm": "balanced_round_robin"}
+
+
+def test_vr_export_bgp_redist_rules_edge_cases():
+    net = ET.fromstring(
+        "<network><virtual-router><entry name='vr'>"
+        "<protocol><bgp><enable>yes</enable><redist-rules>"
+        "<entry name='rr-bad-ints'>"
+        "<set-local-preference>not-an-int</set-local-preference>"
+        "<set-as-path-limit>bad</set-as-path-limit>"
+        "<set-community/>"
+        "<set-extended-community/>"
+        "</entry>"
+        "<entry name='rr-zero-lp'>"
+        "<set-local-preference>0</set-local-preference>"
+        "<set-as-path-limit>1</set-as-path-limit>"
+        "</entry>"
+        "</redist-rules></bgp></protocol>"
+        "</entry></virtual-router></network>"
+    )
+    rules = {
+        r["name"]: r
+        for r in _data.get_virtual_routers_export(net)[0]["bgp"]["redist_rules"]
+    }
+    bad = rules["rr-bad-ints"]
+    assert "set_local_preference" not in bad
+    assert "set_as_path_limit" not in bad
+    assert "set_community" not in bad
+    assert "set_extended_community" not in bad
+
+    zero_lp = rules["rr-zero-lp"]
+    assert zero_lp["set_local_preference"] == 0
+    assert type(zero_lp["set_local_preference"]) is int
+    assert zero_lp["set_as_path_limit"] == 1
+    assert "set_community" not in zero_lp
+    assert "set_extended_community" not in zero_lp
+
+
+def test_vr_export_bgp_redist_rule_contract_with_scm_sdk(roots):
+    pytest.importorskip("scm")
+    from scm.models.network.logical_router import BgpRedistRule
+
+    _, _, network = roots
+    vrs = _data.get_virtual_routers_export(network)
+    rules = {r["name"]: r for r in vrs[0]["bgp"]["redist_rules"]}
+    model = BgpRedistRule.model_validate(rules["rr-full"])
+    assert model.set_local_preference == 200
+    assert model.set_as_path_limit == 10
+    assert model.set_community == ["65000:100", "no-export"]
+    assert model.set_extended_community == ["0x0002fde800000001"]
