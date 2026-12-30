@@ -1,0 +1,160 @@
+{
+  "meta": {
+    "schema_version": "1.2",
+    "source_file": "/home/zhopping/projects/worktrees/panparser/card_309abd17e969bd0498ca54266f2641c4/pytest-of-zhopping/pytest-1/test_objects_only_shape_and_me0/panorama.xml",
+    "exported_at": "2026-12-30T17:01:08.427564+00:00",
+    "hostname": "",
+    "sw_version": "11.0.0",
+    "vsys": null,
+    "device_group": "Fairbanks",
+    "device_group_chain": [
+      "Fairbanks",
+      "Campus"
+    ]
+  },
+  "migration_warnings": [
+    {
+      "severity": "info",
+      "object_path": "meta/device_group",
+      "message": "Device-group export of 'Fairbanks' is objects-only (objects merged from: Fairbanks > Campus > shared, nearest group wins). Policy rules (pre/post-rulebase), zones, network and device setup are not exported and the corresponding sections are empty."
+    },
+    {
+      "severity": "info",
+      "object_path": "meta/device_group",
+      "message": "Containers present in the device group but not exported: Fairbanks/pre-rulebase."
+    }
+  ],
+  "network": {
+    "virtual_routers": [],
+    "ike_crypto_profiles": [],
+    "gp_app_crypto_profiles": [],
+    "ipsec_crypto_profiles": [],
+    "ike_gateways": [],
+    "ipsec_tunnels": [],
+    "lldp_profiles": [],
+    "virtual_wires": [],
+    "vlans": [],
+    "qos_profiles": [],
+    "dhcp_servers": [],
+    "interface_management_profiles": [],
+    "monitor_profiles": [],
+    "interfaces": {
+      "loopback": [],
+      "tunnel": [],
+      "vlan": [],
+      "ethernet": [],
+      "ethernet_subinterfaces": [],
+      "aggregate": [],
+      "aggregate_subinterfaces": [],
+      "ethernet_layer2_subinterfaces": [],
+      "aggregate_layer2_subinterfaces": []
+    }
+  },
+  "objects": {
+    "tags": [
+      {
+        "name": "fbx-tag"
+      },
+      {
+        "name": "shared-tag"
+      }
+    ],
+    "addresses": [
+      {
+        "name": "campus-addr",
+        "ip_netmask": "10.1.0.1/32"
+      },
+      {
+        "name": "clash",
+        "ip_netmask": "10.1.1.1/32"
+      },
+      {
+        "name": "fbx-addr",
+        "ip_netmask": "10.2.0.1/32"
+      },
+      {
+        "name": "shared-addr",
+        "ip_netmask": "10.0.0.1/32"
+      }
+    ],
+    "address_groups": [
+      {
+        "name": "fbx-grp",
+        "static": [
+          "fbx-addr"
+        ]
+      }
+    ],
+    "profile_groups": [],
+    "services": [
+      {
+        "name": "campus-svc",
+        "protocol": "tcp",
+        "destination_port": "8080"
+      },
+      {
+        "name": "fbx-svc",
+        "protocol": "tcp",
+        "destination_port": "443"
+      }
+    ],
+    "service_groups": [
+      {
+        "name": "fbx-svcgrp",
+        "members": [
+          "fbx-svc"
+        ]
+      }
+    ],
+    "application_groups": [
+      {
+        "name": "fbx-appgrp",
+        "members": [
+          "ssl"
+        ]
+      }
+    ],
+    "url_categories": [],
+    "custom_applications": [],
+    "application_filters": [],
+    "schedules": [],
+    "edls": [],
+    "log_forwarding_profiles": [],
+    "syslog_server_profiles": [],
+    "http_server_profiles": [],
+    "snmp_v2c_server_profiles": [],
+    "snmp_v3_server_profiles": [],
+    "email_server_profiles": [],
+    "authentication_profiles": [],
+    "radius_server_profiles": [],
+    "ldap_server_profiles": [],
+    "kerberos_server_profiles": [],
+    "saml_server_profiles": [],
+    "tacacs_server_profiles": [],
+    "certificates": [],
+    "gp_portals": [],
+    "gp_gateways": [],
+    "ssl_profiles": []
+  },
+  "policy": {
+    "security_rules": [],
+    "nat_rules": [],
+    "decryption_rules": [],
+    "authentication_rules": [],
+    "pbf_rules": [],
+    "qos_rules": [],
+    "dos_protection_rules": []
+  },
+  "zones": [],
+  "security_profiles": {
+    "anti_spyware": [],
+    "wildfire_antivirus": [],
+    "vulnerability_protection": [],
+    "url_access": [],
+    "decryption": [],
+    "dns_security": [],
+    "file_blocking": [],
+    "zone_protection": [],
+    "dos_protection": []
+  }
+}
