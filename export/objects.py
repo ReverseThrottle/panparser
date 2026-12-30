@@ -1745,6 +1745,7 @@ def export_qos_rules(vsys_root) -> list[dict]:
     for rule in container.findall("entry"):
         name = rule.get("name", "")
         desc = rule.findtext("description") or ""
+        schedule = rule.findtext("schedule") or ""
 
         # SCM action: {"class": "1"} through {"class": "8"}
         qos_class = rule.findtext("action/class") or ""
@@ -1757,6 +1758,8 @@ def export_qos_rules(vsys_root) -> list[dict]:
             d["action"] = action
         if desc:
             d["description"] = desc
+        if schedule:
+            d["schedule"] = schedule
         out.append(d)
     return out
 

@@ -1,7 +1,8 @@
 """Field-asserting tests for export_qos_rules() — issue #92 backfill.
 
-SCM's QoS rule model only supports name/description/action — the exact-dict
-assertions prove unsupported match criteria are dropped, not translated.
+SCM's QoS rule model supports name/description/action/schedule (plus dscp_tos)
+— the exact-dict assertions prove unsupported match criteria are dropped, not
+translated.
 """
 from __future__ import annotations
 
@@ -53,6 +54,32 @@ class TestExportQosRules:
         assert export_qos_rules(root) == [
             {"name": "no-action"},
             {"name": "desc-only", "description": "reserved"},
+        ]
+
+    def test_schedule_emitted_when_present_and_omitted_when_absent_or_empty(self):
+        root = vsys_root(_rules("""
+        <entry name="qos-voice">
+          <action><class>4</class></action>
+          <description>voice priority</description>
+          <schedule>business-hours</schedule>
+        </entry>
+        <entry name="qos-nosched">
+          <action><class>1</class></action>
+        </entry>
+        <entry name="qos-emptysched">
+          <action><class>2</class></action>
+          <schedule/>
+        </entry>
+        """))
+        assert export_qos_rules(root) == [
+            {
+                "name": "qos-voice",
+                "action": {"class": "4"},
+                "description": "voice priority",
+                "schedule": "business-hours",
+            },
+            {"name": "qos-nosched", "action": {"class": "1"}},
+            {"name": "qos-emptysched", "action": {"class": "2"}},
         ]
 
     def test_document_order_preserved(self):
