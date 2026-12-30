@@ -168,7 +168,8 @@ python3 -m panparser panorama.xml --output ~/exports/dg.json --device-group Fair
 
 - Exported: tags, addresses, address groups, services, service groups, application groups,
   profile groups, security profiles (including DoS protection profiles), log forwarding
-  profiles, custom applications/filters, URL categories, schedules and EDLs defined in the device group, its ancestors, and `<shared>` (`--no-shared` skips shared).
+  profiles, custom applications (including default ports)/filters, URL categories, schedules
+  and EDLs defined in the device group, its ancestors, and `<shared>` (`--no-shared` skips shared).
 - Hierarchy is honored via `parent-dg` (inline or under `<readonly>`): nearest group wins, then
   ancestors, then shared; a name defined at several levels appears once. An unknown or cyclic
   parent is not fatal; it stops the chain and adds a `migration_warnings` entry.
