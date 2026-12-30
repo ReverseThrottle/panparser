@@ -506,7 +506,9 @@ def build_export(
                 })
 
     custom_applications     = export_custom_applications(vsys_root, shared_root)
-    application_filters     = export_application_filters(vsys_root, shared_root)
+    application_filters     = export_application_filters(
+        vsys_root, shared_root, warnings=warnings
+    )
     schedules               = export_schedules(vsys_root, shared_root)
 
     # Surface security-rule migration notes (HIP profile prerequisites and
