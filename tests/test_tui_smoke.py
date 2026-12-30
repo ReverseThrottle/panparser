@@ -425,6 +425,7 @@ def test_app_composes_on_empty_config():
 
     async def body(app, pilot):
         await pilot.pause()
+        assert "(vsys: none)" in app.title
         for sec in tui.SECTIONS:
             dt = app.query_one(f"#dt-{sec['id']}", DataTable)
             assert dt.row_count == 0
