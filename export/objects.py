@@ -360,11 +360,38 @@ def _is_active_rule_child(el: Element) -> bool:
     return any(_is_active_rule_child(c) for c in children)
 
 
-def export_security_rules(vsys_root) -> list[dict]:
+def _find_rules_container(
+    root: Element | None,
+    rule_type: str,
+    rulebase: str | None = None,
+    *,
+    legacy_fallback: bool = False,
+) -> Element | None:
+    """Locate a policy rules container under a vsys, device group, or shared root.
+
+    - ``rulebase=None`` (firewall vsys): ``rulebase/<rule_type>/rules``
+      (with optional ``<rule_type>/rules`` legacy fallback).
+    - ``rulebase="pre"`` (Panorama): ``pre-rulebase/<rule_type>/rules``.
+    - ``rulebase="post"`` (Panorama): ``post-rulebase/<rule_type>/rules``.
+    """
+    if root is None:
+        return None
+    if rulebase == "pre":
+        return root.find(f"pre-rulebase/{rule_type}/rules")
+    if rulebase == "post":
+        return root.find(f"post-rulebase/{rule_type}/rules")
+    if rulebase is not None:
+        raise ValueError(f"Unsupported rulebase: {rulebase!r} (expected 'pre', 'post', or None)")
+    if legacy_fallback:
+        return find_first(root, f"rulebase/{rule_type}/rules", f"{rule_type}/rules")
+    return root.find(f"rulebase/{rule_type}/rules")
+
+
+def export_security_rules(vsys_root, *, rulebase: str | None = None) -> list[dict]:
     out = []
-    if vsys_root is None:
-        return out
-    container = find_first(vsys_root, "rulebase/security/rules", "security/rules")
+    container = _find_rules_container(
+        vsys_root, "security", rulebase, legacy_fallback=True
+    )
     if container is None:
         return out
     for rule in container.findall("entry"):
@@ -462,6 +489,8 @@ def export_security_rules(vsys_root) -> list[dict]:
                 unsupported.append(child.tag)
         _note_unsupported(d, unsupported)
 
+        if rulebase is not None:
+            d["rulebase"] = rulebase
         out.append(d)
     return out
 
@@ -1547,12 +1576,10 @@ _DECRYPTION_RULE_TYPE_MAP = {
 }
 
 
-def export_decryption_rules(vsys_root) -> list[dict]:
+def export_decryption_rules(vsys_root, *, rulebase: str | None = None) -> list[dict]:
     """Export SSL/TLS decryption policy rules."""
     out = []
-    if vsys_root is None:
-        return out
-    container = vsys_root.find("rulebase/decryption/rules")
+    container = _find_rules_container(vsys_root, "decryption", rulebase)
     if container is None:
         return out
     for rule in container.findall("entry"):
@@ -1618,16 +1645,16 @@ def export_decryption_rules(vsys_root) -> list[dict]:
         if log_success is not None:
             d["log_success"] = log_success.strip().lower() == "yes"
         _note_unsupported(d, unsupported)
+        if rulebase is not None:
+            d["rulebase"] = rulebase
         out.append(d)
     return out
 
 
-def export_authentication_rules(vsys_root) -> list[dict]:
+def export_authentication_rules(vsys_root, *, rulebase: str | None = None) -> list[dict]:
     """Export authentication policy rules."""
     out = []
-    if vsys_root is None:
-        return out
-    container = vsys_root.find("rulebase/authentication/rules")
+    container = _find_rules_container(vsys_root, "authentication", rulebase)
     if container is None:
         return out
     for rule in container.findall("entry"):
@@ -1671,11 +1698,13 @@ def export_authentication_rules(vsys_root) -> list[dict]:
                 d["timeout"] = int(timeout)
             except ValueError:
                 pass
+        if rulebase is not None:
+            d["rulebase"] = rulebase
         out.append(d)
     return out
 
 
-def export_pbf_rules(vsys_root) -> list[dict]:
+def export_pbf_rules(vsys_root, *, rulebase: str | None = None) -> list[dict]:
     """Export policy-based forwarding rules.
 
     PAN-OS PBF source zones live under ``from/zone/member`` (same path the
@@ -1683,9 +1712,7 @@ def export_pbf_rules(vsys_root) -> list[dict]:
     SCM PbfRule.from_ is a nested ``{"zone": [...]}`` model and has no ``to``.
     """
     out = []
-    if vsys_root is None:
-        return out
-    container = vsys_root.find("rulebase/pbf/rules")
+    container = _find_rules_container(vsys_root, "pbf", rulebase)
     if container is None:
         return out
     for rule in container.findall("entry"):
@@ -1733,11 +1760,13 @@ def export_pbf_rules(vsys_root) -> list[dict]:
             d["tag"] = tags
         if desc:
             d["description"] = desc
+        if rulebase is not None:
+            d["rulebase"] = rulebase
         out.append(d)
     return out
 
 
-def export_app_override_rules(vsys_root) -> list[dict]:
+def export_app_override_rules(vsys_root, *, rulebase: str | None = None) -> list[dict]:
     """Export application override policy rules.
 
     The SCM AppOverrideRuleBaseModel models from_/to_ as flat List[str]
@@ -1745,12 +1774,8 @@ def export_app_override_rules(vsys_root) -> list[dict]:
     model — so the zone lists are emitted flat, like authentication rules.
     """
     out = []
-    if vsys_root is None:
-        return out
-    container = find_first(
-        vsys_root,
-        "rulebase/application-override/rules",
-        "application-override/rules",
+    container = _find_rules_container(
+        vsys_root, "application-override", rulebase, legacy_fallback=True
     )
     if container is None:
         return out
@@ -1783,11 +1808,13 @@ def export_app_override_rules(vsys_root) -> list[dict]:
             d["tag"] = tags
         if desc:
             d["description"] = desc
+        if rulebase is not None:
+            d["rulebase"] = rulebase
         out.append(d)
     return out
 
 
-def export_qos_rules(vsys_root) -> list[dict]:
+def export_qos_rules(vsys_root, *, rulebase: str | None = None) -> list[dict]:
     """Export QoS policy rules.
 
     SCM QoS rule model only supports name, description, action, schedule,
@@ -1795,9 +1822,7 @@ def export_qos_rules(vsys_root) -> list[dict]:
     are not supported in SCM and are silently dropped.
     """
     out = []
-    if vsys_root is None:
-        return out
-    container = vsys_root.find("rulebase/qos/rules")
+    container = _find_rules_container(vsys_root, "qos", rulebase)
     if container is None:
         return out
     for rule in container.findall("entry"):
@@ -1818,15 +1843,17 @@ def export_qos_rules(vsys_root) -> list[dict]:
             d["description"] = desc
         if schedule:
             d["schedule"] = schedule
+        if rulebase is not None:
+            d["rulebase"] = rulebase
         out.append(d)
     return out
 
 
-def export_nat_rules(vsys_root) -> list[dict]:
+def export_nat_rules(vsys_root, *, rulebase: str | None = None) -> list[dict]:
     out = []
-    if vsys_root is None:
-        return out
-    container = find_first(vsys_root, "rulebase/nat/rules", "nat/rules")
+    container = _find_rules_container(
+        vsys_root, "nat", rulebase, legacy_fallback=True
+    )
     if container is None:
         return out
     for rule in container.findall("entry"):
@@ -1871,6 +1898,8 @@ def export_nat_rules(vsys_root) -> list[dict]:
         if tags:
             d["tag"] = tags
         _note_unsupported(d, unsupported)
+        if rulebase is not None:
+            d["rulebase"] = rulebase
         out.append(d)
     return out
 
@@ -3004,12 +3033,12 @@ def _dos_both_modes_note(cls_el: Element) -> str:
     return head + "dropped 'classified'." + tail
 
 
-def export_dos_protection_rules(vsys_root) -> list[dict]:
-    """Export DoS protection rules from the vsys rulebase."""
+def export_dos_protection_rules(vsys_root, *, rulebase: str | None = None) -> list[dict]:
+    """Export DoS protection rules from a vsys rulebase or Panorama pre/post-rulebase."""
     out = []
-    if vsys_root is None:
-        return out
-    container = find_first(vsys_root, "rulebase/dos/rules", "dos/rules")
+    container = _find_rules_container(
+        vsys_root, "dos", rulebase, legacy_fallback=True
+    )
     if container is None:
         return out
     for rule in container.findall("entry"):
@@ -3089,6 +3118,8 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
         tags = get_members(rule, "tag/member")
         if tags:
             d["tag"] = tags
+        if rulebase is not None:
+            d["rulebase"] = rulebase
 
         _note_unsupported(d, unsupported)
         out.append(d)

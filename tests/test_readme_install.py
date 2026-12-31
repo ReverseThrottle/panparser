@@ -109,6 +109,24 @@ def test_documented_test_recipe_matches_ci():
     )
 
 
+def test_makefile_and_pytest_ini_documented():
+    """Repo-native check entrypoints exist and match README documentation."""
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    pytest_ini = (ROOT / "pytest.ini").read_text(encoding="utf-8")
+    assert re.search(r"^test:", makefile, re.MULTILINE), (
+        "Makefile must define a 'test:' target"
+    )
+    assert ".venv/bin/pytest" in makefile, (
+        "Makefile must invoke .venv/bin/pytest when present"
+    )
+    assert "[pytest]" in pytest_ini and "testpaths = tests" in pytest_ini, (
+        "pytest.ini must configure testpaths = tests"
+    )
+    assert "make test" in README, (
+        "README must document the 'make test' target"
+    )
+
+
 def test_documented_python_floor_covered_by_ci_matrix():
     """#82: the README's 'Python X.Y+' floor must be a leg of the CI matrix."""
     floor = re.search(r"Python (\d+\.\d+)\+", README)

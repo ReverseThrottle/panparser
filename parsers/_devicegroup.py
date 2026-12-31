@@ -3,19 +3,32 @@
 A device group's objects live in ``devices/entry/device-group/entry[@name=X]``
 using the same relative paths a firewall vsys uses (``address``, ``service``,
 ``tag``, ``profiles/...``), so a device-group entry can stand in for
-``vsys_root`` in every object parser. Policy lives under ``pre-rulebase`` /
-``post-rulebase`` (not ``rulebase``) and is deliberately out of scope.
+``vsys_root`` in every object parser. Policy lives under ``pre-rulebase`` and
+``post-rulebase`` (mirroring ``shared/pre-rulebase`` and ``shared/post-rulebase``).
 
-Panorama inheritance is flattened here into one synthetic root so no parser
-changes are needed. Precedence, highest first: the named group, its parent,
-the parent's parent ..., then ``<shared>``. A name defined at a higher level
-shadows the same name at every lower level (it appears once in the result).
+Panorama inheritance is flattened here into one synthetic root:
+- **Objects**: highest precedence first — the named group, its parent, the
+  parent's parent ..., then ``<shared>``. A name defined at a more-specific
+  level shadows the same name at every ancestor/shared level (appears once).
+- **Pre-rulebase**: evaluated top-down — ``<shared>``, highest ancestor, ...,
+  parent, then the named group.
+- **Post-rulebase**: evaluated bottom-up — the named group, parent, ...,
+  highest ancestor, then ``<shared>``.
+- **Duplicate rule names** within the same ``(rulebase, rule_type)`` across
+  scopes keep the more-specific scope's definition and record a warning.
 """
 from __future__ import annotations
 
 import copy
 from typing import NamedTuple
 from xml.etree.ElementTree import Element, SubElement
+
+# Rulebase sub-containers exported by panparser.
+_EXPORTED_RULE_TYPES = (
+    "security", "nat", "decryption", "authentication",
+    "pbf", "application-override", "qos", "dos",
+)
+_EXPORTED_RULE_TYPE_SET = frozenset(_EXPORTED_RULE_TYPES)
 
 # Containers the exporter reads (parser-relative top-level names). Anything
 # else present in a device group is reported as not exported.
@@ -24,9 +37,11 @@ _EXPORTED_TAGS = frozenset({
     "application-group", "application", "application-filter", "schedule",
     "external-list", "profile-group", "profiles", "log-settings",
     "authentication-profile", "server-profile",
+    "pre-rulebase", "post-rulebase",
 })
 
-# Children of a device-group entry that are not object containers.
+# Children of a device-group entry that are not object containers (skipped by
+# _merge; pre/post-rulebase are merged separately with rulebase semantics).
 _NON_OBJECT_TAGS = frozenset({
     "devices", "parent-dg", "description", "id", "reference-templates",
     "pre-rulebase", "post-rulebase",
@@ -44,12 +59,13 @@ class DeviceGroupNotFoundError(Exception):
 
 
 class DeviceGroupScope(NamedTuple):
-    root: Element          # synthetic object root (group + ancestors + shared)
+    root: Element          # synthetic root (merged objects + pre/post-rulebase)
     name: str
     chain: list[str]       # [name, parent, grandparent, ...] actually merged
-    warnings: list[str]    # hierarchy problems (unknown parent, cycle, conflict)
+    warnings: list[str]    # hierarchy / duplicate-rule warnings
     unexported: tuple | list = ()   # "Group/container" present but not exported
     include_ancestors: bool = True
+    include_shared: bool = True
 
 
 def _merge(dst: Element, src: Element, top: bool) -> None:
@@ -71,8 +87,90 @@ def _merge(dst: Element, src: Element, top: bool) -> None:
             dst.append(copy.deepcopy(child))
 
 
+def _merge_rulebases(
+    dst: Element,
+    scopes_specific_first: list[tuple[str, Element]],
+    warnings: list[str],
+) -> None:
+    """Merge pre-rulebase (top-down) and post-rulebase (bottom-up) into dst.
+
+    ``scopes_specific_first`` lists ``(scope_name, element)`` from most
+    specific (named device group) to least specific (highest ancestor, then
+    ``shared`` if included). If two scopes define the same rule name in the
+    same ``(rulebase, rule_type)``, the more-specific scope wins and a warning
+    is appended.
+    """
+    for rb_tag, eval_order in (
+        ("pre-rulebase", list(reversed(scopes_specific_first))),
+        ("post-rulebase", list(scopes_specific_first)),
+    ):
+        rb_el: Element | None = None
+        for rule_type in _EXPORTED_RULE_TYPES:
+            winner: dict[str, str] = {}
+            seen_in: dict[str, list[str]] = {}
+            for scope_name, scope_el in scopes_specific_first:
+                rules_el = scope_el.find(f"{rb_tag}/{rule_type}/rules")
+                if rules_el is None:
+                    continue
+                for entry in rules_el.findall("entry"):
+                    rname = entry.get("name", "")
+                    scopes = seen_in.setdefault(rname, [])
+                    if scope_name not in scopes:
+                        scopes.append(scope_name)
+                    if rname not in winner:
+                        winner[rname] = scope_name
+
+            for rname, scopes in seen_in.items():
+                if len(scopes) > 1:
+                    warnings.append(
+                        f"Duplicate {rule_type} rule '{rname}' in {rb_tag} "
+                        f"across scopes ({', '.join(scopes)}); kept definition "
+                        f"from '{winner[rname]}'."
+                    )
+
+            entries: list[Element] = []
+            for scope_name, scope_el in eval_order:
+                rules_el = scope_el.find(f"{rb_tag}/{rule_type}/rules")
+                if rules_el is None:
+                    continue
+                for entry in rules_el.findall("entry"):
+                    if winner.get(entry.get("name", "")) == scope_name:
+                        entries.append(copy.deepcopy(entry))
+
+            if entries:
+                if rb_el is None:
+                    rb_el = SubElement(dst, rb_tag)
+                type_el = SubElement(rb_el, rule_type)
+                rules_dst = SubElement(type_el, "rules")
+                for entry in entries:
+                    rules_dst.append(entry)
+
+
+def unexported_rulebase_containers(scope_name: str, scope_el: Element) -> list[str]:
+    """Return 'scope/pre|post-rulebase/<tag>' for rulebase children not exported."""
+    found: list[str] = []
+    for rb_tag in ("pre-rulebase", "post-rulebase"):
+        rb_el = scope_el.find(rb_tag)
+        if rb_el is None:
+            continue
+        for rb_child in rb_el:
+            if rb_child.tag not in _EXPORTED_RULE_TYPE_SET:
+                found.append(f"{scope_name}/{rb_tag}/{rb_child.tag}")
+    return found
+
+
+def _unwrap_if_response(root: Element) -> Element:
+    if root.tag == "response":
+        result = root.find("result")
+        if result is not None:
+            config = result.find("config")
+            if config is not None:
+                return config
+    return root
+
+
 def list_device_groups(config_root: Element) -> list[str]:
-    dgs = _dg_container(config_root)
+    dgs = _dg_container(_unwrap_if_response(config_root))
     return [e.get("name", "") for e in dgs] if dgs is not None else []
 
 
@@ -118,7 +216,7 @@ def _parent_of(config_root: Element, dg: Element,
 def resolve_device_group(config_root: Element, name: str,
                          shared_root: Element | None,
                          include_ancestors: bool = True) -> DeviceGroupScope:
-    """Build the merged object root for device group ``name``.
+    """Build the merged object + rulebase root for device group ``name``.
 
     ``config_root`` must already be unwrapped from any API ``<response>``.
     Raises DeviceGroupNotFoundError for an unknown group. An unknown or
@@ -134,6 +232,7 @@ def resolve_device_group(config_root: Element, name: str,
     chain: list[str] = []
     warnings: list[str] = []
     unexported: list[str] = []
+    scopes_specific_first: list[tuple[str, Element]] = []
     merged = Element("entry", {"name": name})
     current: str | None = name
     while current is not None:
@@ -152,9 +251,14 @@ def resolve_device_group(config_root: Element, name: str,
             )
             break
         chain.append(current)
+        scopes_specific_first.append((current, dg))
         _merge(merged, dg, True)
         for child in dg:
-            if child.tag not in _EXPORTED_TAGS and child.tag not in (
+            if child.tag in ("pre-rulebase", "post-rulebase"):
+                for rb_child in child:
+                    if rb_child.tag not in _EXPORTED_RULE_TYPE_SET:
+                        unexported.append(f"{current}/{child.tag}/{rb_child.tag}")
+            elif child.tag not in _EXPORTED_TAGS and child.tag not in (
                 "devices", "parent-dg", "description", "id",
                 "reference-templates",
             ):
@@ -163,5 +267,10 @@ def resolve_device_group(config_root: Element, name: str,
         current = parent if include_ancestors else None
     if shared_root is not None:
         _merge(merged, shared_root, True)
-    return DeviceGroupScope(merged, name, chain, warnings, unexported,
-                            include_ancestors)
+        scopes_specific_first.append(("shared", shared_root))
+        unexported.extend(unexported_rulebase_containers("shared", shared_root))
+    _merge_rulebases(merged, scopes_specific_first, warnings)
+    return DeviceGroupScope(
+        merged, name, chain, warnings, unexported,
+        include_ancestors, shared_root is not None,
+    )

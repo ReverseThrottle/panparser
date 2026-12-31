@@ -9,7 +9,11 @@ from datetime import datetime, timezone
 from xml.etree.ElementTree import Element
 
 from parsers._data import get_virtual_routers_export
-from parsers._devicegroup import DeviceGroupScope
+from parsers._devicegroup import (
+    DeviceGroupScope,
+    list_device_groups,
+    unexported_rulebase_containers,
+)
 from parsers._helpers import bare_parent_interface_aliases
 from export.objects import (
     export_tags,
@@ -330,6 +334,33 @@ def _count_unresolved_refs(addresses, address_groups, services, service_groups,
     return n
 
 
+def _export_policy_rules(exporter, vsys_root, shared_root, *, dg: bool) -> list[dict]:
+    """Export one rulebase type for firewall vsys, device group, or Panorama shared.
+
+    - Firewall (``vsys_root`` present, not ``dg``): reads ``vsys_root/rulebase/...``
+      with no ``rulebase`` key added (preserves firewall export shape).
+    - Panorama device group (``dg=True``): reads ``pre-rulebase`` then
+      ``post-rulebase`` from the merged device-group root, tagging each rule
+      with ``"rulebase": "pre"`` or ``"post"``.
+    - Panorama shared-only (``vsys_root is None``, ``shared_root`` present):
+      reads ``pre-rulebase`` then ``post-rulebase`` from ``shared_root``,
+      tagging each rule with ``"rulebase": "pre"`` or ``"post"``.
+    """
+    if dg:
+        return (
+            exporter(vsys_root, rulebase="pre")
+            + exporter(vsys_root, rulebase="post")
+        )
+    if vsys_root is not None:
+        return exporter(vsys_root)
+    if shared_root is not None:
+        return (
+            exporter(shared_root, rulebase="pre")
+            + exporter(shared_root, rulebase="post")
+        )
+    return []
+
+
 def build_export(
     root: Element,
     vsys_root: Element | None,
@@ -352,8 +383,9 @@ def build_export(
 
     ``device_group`` (a parsers._devicegroup.DeviceGroupScope) switches to
     Panorama device-group mode: ``vsys_root`` is the merged device-group
-    object root, and only object collections are populated. Policy, zones,
-    network, device setup and HA stay present but empty.
+    object + pre/post-rulebase root. Policy rules carry ``rulebase``
+    (``"pre"`` or ``"post"``); template/firewall-scoped sections (zones,
+    network, device setup, HA, certificates, GlobalProtect) stay empty.
     """
     dg = device_group is not None
     if dg:
@@ -383,12 +415,12 @@ def build_export(
     application_groups = export_application_groups(vsys_root, shared_root)
     url_categories     = [c for c in export_url_categories(vsys_root, shared_root)
                           if c.get("list")]   # skip empty URL lists — invalid in SCM
-    # Device-group mode is objects-only: rulebases live under pre/post-rulebase
-    # (not rulebase) and zones/GP are template/firewall scoped.
-    zones              = [] if dg else export_zones(vsys_root)
-    gp_portals         = [] if dg else export_gp_portals(vsys_root)
-    security_rules     = [] if dg else export_security_rules(vsys_root)
-    nat_rules          = [] if dg else export_nat_rules(vsys_root)
+    # Zones and GP portals/gateways are template/firewall scoped on Panorama;
+    # policy rules read rulebase/ on a vsys or pre/post-rulebase on Panorama.
+    zones                      = [] if dg else export_zones(vsys_root)
+    gp_portals                 = [] if dg else export_gp_portals(vsys_root)
+    security_rules             = _export_policy_rules(export_security_rules, vsys_root, shared_root, dg=dg)
+    nat_rules                  = _export_policy_rules(export_nat_rules, vsys_root, shared_root, dg=dg)
     # Surface unmapped NAT source-translation fallbacks and pop
     # _migration_notes so exported rule dicts remain strictly valid for
     # pan-scm-sdk NatRuleCreateModel (extra="forbid").
@@ -399,11 +431,11 @@ def build_export(
                 "object_path": f"policy/nat_rules/{rule['name']}",
                 "message": note,
             })
-    decryption_rules   = [] if dg else export_decryption_rules(vsys_root)
-    authentication_rules = [] if dg else export_authentication_rules(vsys_root)
-    pbf_rules          = [] if dg else export_pbf_rules(vsys_root)
-    application_override_rules = [] if dg else export_app_override_rules(vsys_root)
-    qos_rules          = [] if dg else export_qos_rules(vsys_root)
+    decryption_rules           = _export_policy_rules(export_decryption_rules, vsys_root, shared_root, dg=dg)
+    authentication_rules       = _export_policy_rules(export_authentication_rules, vsys_root, shared_root, dg=dg)
+    pbf_rules                  = _export_policy_rules(export_pbf_rules, vsys_root, shared_root, dg=dg)
+    application_override_rules = _export_policy_rules(export_app_override_rules, vsys_root, shared_root, dg=dg)
+    qos_rules                  = _export_policy_rules(export_qos_rules, vsys_root, shared_root, dg=dg)
 
     ike_crypto_profiles   = export_ike_crypto_profiles(network_root)
     gp_app_crypto_profiles = export_gp_app_crypto_profiles(network_root)
@@ -497,7 +529,7 @@ def build_export(
     file_blocking_profiles          = export_file_blocking_profiles(vsys_root, shared_root)
     zone_protection_profiles        = export_zone_protection_profiles(network_root)
     dos_protection_profiles         = export_dos_protection_profiles(vsys_root, shared_root)
-    dos_protection_rules            = [] if dg else export_dos_protection_rules(vsys_root)
+    dos_protection_rules            = _export_policy_rules(export_dos_protection_rules, vsys_root, shared_root, dg=dg)
 
     # Surface profile and policy content SCM cannot represent (issue #67) the
     # same way virtual-router notes are surfaced above.
@@ -980,17 +1012,45 @@ def build_export(
                 "object_path": "meta/device_group",
                 "message": _msg,
             })
+        _scope_chain = " > ".join(device_group.chain)
+        if device_group.include_shared:
+            _scope_chain += " > shared"
         warnings.append({
             "severity": "info",
             "object_path": "meta/device_group",
             "message": (
-                f"Device-group export of '{device_group.name}' is objects-only "
-                f"(objects merged from: {' > '.join(device_group.chain)} > shared, "
-                "nearest group wins). Policy rules (pre/post-rulebase), zones, "
-                "network and device setup are not exported and the corresponding "
-                "sections are empty."
+                f"Device-group export of '{device_group.name}' merged objects and "
+                f"pre/post-rulebase policy from: {_scope_chain} "
+                "(objects: nearest group wins; pre-rulebase: top-down; "
+                "post-rulebase: bottom-up). Template/firewall-scoped sections "
+                "(zones, network, device setup, HA, certificates, GlobalProtect) "
+                "are not exported and stay empty."
             ),
         })
+    elif vsys_root is None:
+        _panorama_dgs = list_device_groups(root)
+        if _panorama_dgs:
+            warnings.append({
+                "severity": "info",
+                "object_path": "meta/shared",
+                "message": (
+                    "Panorama config exported from <shared> scope only (no "
+                    "--device-group specified); device-group objects and policies "
+                    f"({', '.join(_panorama_dgs)}) were not included. Pass "
+                    "--device-group <NAME> to export a device group."
+                ),
+            })
+        if shared_root is not None:
+            _shared_unexp = unexported_rulebase_containers("shared", shared_root)
+            if _shared_unexp:
+                warnings.append({
+                    "severity": "info",
+                    "object_path": "meta/shared",
+                    "message": (
+                        "Containers present in <shared> rulebases but not exported: "
+                        + ", ".join(_shared_unexp) + "."
+                    ),
+                })
 
     if dg and device_group.unexported:
         warnings.append({
@@ -1243,7 +1303,7 @@ def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
         print(
             f"  scope   : device group {_sanitize_terminal_text(meta['device_group'])} "
             f"(merged: {dg_chain} > shared)  "
-            "OBJECTS ONLY",
+            "OBJECTS + POLICY",
             file=sys.stderr,
         )
     net = data.get("network", {})
@@ -1313,6 +1373,14 @@ def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
         f"  zones   : {len(data.get('zones', []))}",
         file=sys.stderr,
     )
+    _all_pol_rules = [
+        r for rules in pol.values() if isinstance(rules, list) for r in rules
+    ]
+    _rb_suffix = ""
+    if any("rulebase" in r for r in _all_pol_rules):
+        _pre_n = sum(1 for r in _all_pol_rules if r.get("rulebase") == "pre")
+        _post_n = sum(1 for r in _all_pol_rules if r.get("rulebase") == "post")
+        _rb_suffix = f"  ({_pre_n} pre, {_post_n} post)"
     print(
         f"  policy  : {len(pol.get('security_rules',[]))} security_rules  "
         f"{len(pol.get('nat_rules',[]))} nat_rules  "
@@ -1320,7 +1388,8 @@ def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
         f"{len(pol.get('authentication_rules',[]))} auth_rules  "
         f"{len(pol.get('pbf_rules',[]))} pbf_rules  "
         f"{len(pol.get('application_override_rules',[]))} app_override_rules  "
-        f"{len(pol.get('qos_rules',[]))} qos_rules",
+        f"{len(pol.get('qos_rules',[]))} qos_rules"
+        f"{_rb_suffix}",
         file=sys.stderr,
     )
     print(

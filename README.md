@@ -157,33 +157,87 @@ python3 -m panparser running-config.xml --output ~/exports/fw1.json --vsys vsys2
 # Strip trailing underscores from object names (opt-in)
 python3 -m panparser running-config.xml --output ~/exports/fw1.json --normalize-names
 
-# Panorama: export a device group's objects (see "Device-group export" below)
+# Panorama: export shared scope (objects + shared pre/post-rulebase; maps to SCM ngfw-shared)
+python3 -m panparser panorama.xml --output ~/exports/shared.json
+
+# Panorama: export a device group's objects and pre/post-rulebase policy
 python3 -m panparser panorama.xml --output ~/exports/dg.json --device-group Fairbanks
+
+# Panorama: export strictly one device group's own objects and policy (for per-folder SCM migration)
+python3 -m panparser panorama.xml --output ~/exports/dg-only.json --device-group Fairbanks --no-ancestors --no-shared
 ```
 
-### Device-group export (Panorama)
+### Panorama export (shared and device groups)
 
-`--device-group NAME` uses a Panorama device group as the object root in place of a vsys
-(also works with the viewer CLI). It is **objects only**:
+Panorama configs store objects and policy under `<shared>` and per device group
+(`devices/entry/device-group/entry`), with policy split into `pre-rulebase` and
+`post-rulebase`.
 
-- Exported: tags, addresses, address groups, services, service groups, application groups,
-  profile groups, security profiles (including DoS protection profiles), log forwarding
-  profiles, custom applications (including default ports)/filters, URL categories, schedules
-  and EDLs defined in the device group, its ancestors, and `<shared>` (`--no-shared` skips shared).
-- Hierarchy is honored via `parent-dg` (inline or under `<readonly>`): nearest group wins, then
-  ancestors, then shared; a name defined at several levels appears once. An unknown or cyclic
-  parent is not fatal; it stops the chain and adds a `migration_warnings` entry.
-- `--no-ancestors` exports only the named group's own objects (plus shared unless `--no-shared`);
-  a WARN `migration_warnings` entry counts address-group, service-group and profile-group
-  references that no longer resolve within that scope.
-- Other containers present in the group (e.g. `dynamic-user-group`, `region`) are not exported;
-  an INFO `migration_warnings` entry lists them.
-- If inline `parent-dg` and `<readonly>` disagree, `<readonly>` wins and a warning is added.
-- Not exported (keys still present, empty): policy rules (`pre-rulebase`/`post-rulebase`), zones,
-  network, device setup, HA, certificates, GlobalProtect. An INFO `migration_warnings` entry says so.
-- `meta.device_group` / `meta.device_group_chain` record the scope; `meta.vsys` is `null`.
-- Mutually exclusive with `--vsys` (argparse error, exit 2). An unknown group is an error listing the
-  available device-group names. The TUI does not support device groups.
+- **Shared scope (no `--device-group`):** running `--output` on a Panorama config
+  without `--device-group` exports `<shared>` objects plus `shared/pre-rulebase`
+  and `shared/post-rulebase` (maps to SCM's `ngfw-shared` / "All Firewalls"
+  folder). `meta.vsys` is `null`, and an INFO `migration_warnings` entry lists
+  the unexported device groups.
+- **Device-group scope (`--device-group NAME`):** exports objects (tags,
+  addresses, address groups, services, service groups, application groups,
+  profile groups, security profiles including DoS protection profiles, log
+  forwarding profiles, custom applications including default ports, application
+  filters, URL categories, schedules, and EDLs) **and** policy rules
+  (`security_rules`, `nat_rules`, `decryption_rules`, `authentication_rules`,
+  `pbf_rules`, `application_override_rules`, `qos_rules`,
+  `dos_protection_rules`) from the named device group, its ancestors
+  (`parent-dg`, inline or under `<readonly>`), and `<shared>` (`--no-shared`
+  skips shared).
+- **Precedence and evaluation order:**
+  - **Objects:** nearest group wins (`child > parent > ... > shared`); a name
+    defined at several levels appears once.
+  - **Pre-rulebase (`"rulebase": "pre"`):** evaluated top-down
+    (`shared` → ancestors → group).
+  - **Post-rulebase (`"rulebase": "post"`):** evaluated bottom-up
+    (group → ancestors → `shared`).
+  - **Duplicate rule names** across scopes in the same `(rulebase, rule_type)`:
+    the more-specific scope wins and a `warn` `migration_warnings` entry is
+    recorded.
+- **Schema representation:** every rule exported from a Panorama `pre-rulebase`
+  or `post-rulebase` carries `"rulebase": "pre"` or `"rulebase": "post"` in
+  `policy.*_rules` (pre rules precede post rules). Firewall (`vsys`) exports omit
+  the `rulebase` key and remain unchanged.
+- **Per-folder vs. flattened migration:**
+  - Default (`--device-group NAME`) flattens ancestors + shared into one export
+    for single-folder migration.
+  - `--no-ancestors` exports only the named group's own objects and policy plus
+    `<shared>` (unless `--no-shared` is also given); a WARN `migration_warnings`
+    entry counts address-group, service-group, and profile-group references that
+    do not resolve within that scope.
+  - `--no-ancestors --no-shared` exports strictly the named group's own objects
+    and pre/post policy for hierarchical per-folder SCM migration (pair with a
+    separate shared export for `ngfw-shared`).
+- **Hierarchy resilience:** if inline `parent-dg` and `<readonly>` disagree,
+  `<readonly>` wins with a warning. An unknown or cyclic parent is not fatal —
+  the chain stops there and adds a `migration_warnings` entry.
+- **Limits:**
+  - Template / template-stack and device-scoped sections remain out of scope and
+    stay empty: zones, interfaces, routing, GlobalProtect portals/gateways,
+    device setup, HA, and certificates (an INFO `migration_warnings` entry says
+    so).
+  - Unexported containers inside a device group (e.g. `dynamic-user-group`,
+    `region`) and unexported rulebase sub-containers (e.g.
+    `pre-rulebase/tunnel-inspect`, `post-rulebase/default-security-rules`)
+    are listed in an INFO `migration_warnings` entry.
+  - Per-rule `<target>` device scoping in Panorama rules is not exported.
+  - `scm-mcp`'s `scm_migrate_panparser_export` currently pushes all rules in an
+    export to a single `rulebase` parameter (`"pre"` by default), and
+    `pan-scm-sdk` 0.14.0 rejects extra fields (`extra="forbid"`) on NAT, PBF,
+    and QoS rule create models (which do not accept a `rulebase` body key).
+    Pushing Panorama exports with mixed `pre`/`post` rules (or NAT/PBF/QoS/DoS
+    rules carrying `"rulebase"`) requires the `scm-mcp` follow-up to honor each
+    rule's `rulebase` field and strip it from payloads where the SDK expects a
+    query/position parameter or forbids extra keys.
+  - `meta.device_group` / `meta.device_group_chain` record the scope; `meta.vsys`
+    is `null`. `--device-group` is mutually exclusive with `--vsys` (argparse
+    error, exit 2), and an unknown group exits 1 listing available device groups.
+  - Viewer CLI `--device-group` displays objects only; the TUI does not support
+    device groups.
 
 **Object names are preserved exactly as they appear in the source config**, including trailing
 underscores (SCM accepts them; in many configs `foo` and `foo_` are deliberately distinct objects).
@@ -339,6 +393,14 @@ pip install pytest pan-scm-sdk==0.14.0
 python -m pytest tests/ -rs
 ```
 
+Or run the repo `Makefile` target (configured by `pytest.ini`), which invokes
+`.venv/bin/pytest` directly (falling back to a parent git worktree's `.venv` or
+`python3 -m pytest` when no local `.venv` is present):
+
+```bash
+make test
+```
+
 - The `pan-scm-sdk` pin must track `.github/workflows/tests.yml` — a regression
   test (`tests/test_readme_install.py`) fails if the two drift apart.
 - Without `pan-scm-sdk` installed, the 7 SDK contract tests **skip** instead of
@@ -358,6 +420,8 @@ panparser/
 ├── .github/
 │   └── workflows/
 │       └── tests.yml     # CI: test matrix (Python 3.10–3.14) + dependency floors
+├── Makefile              # Repo test/check target (invokes .venv/bin/pytest)
+├── pytest.ini            # pytest defaults (testpaths = tests, addopts = -rs)
 ├── panparser.py          # CLI entry point — viewer + exporter modes
 ├── tui.py                # Interactive TUI (Textual)
 ├── requirements.txt      # Runtime dependencies (rich, textual)

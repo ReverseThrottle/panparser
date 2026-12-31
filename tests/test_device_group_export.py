@@ -1,9 +1,9 @@
 """Panorama device-group export (--device-group).
 
 Uses a small inline synthetic Panorama config (never a real one). Covers the
-device-group object root, <shared> merge and precedence, parent-dg hierarchy
-(inline and <readonly> forms), unknown-group / flag-conflict errors, the
-objects-only output shape, and that vsys behaviour is unchanged.
+device-group object and rulebase root, <shared> merge and precedence, parent-dg
+hierarchy (inline and <readonly> forms), unknown-group / flag-conflict errors,
+the device-group output shape, and that vsys behaviour is unchanged.
 """
 from __future__ import annotations
 
@@ -164,14 +164,19 @@ def test_group_without_parent_only_shared_and_self(monkeypatch, tmp_path, config
     assert data["meta"]["device_group_chain"] == ["Solo"]
 
 
-def test_objects_only_shape_and_meta(monkeypatch, tmp_path, config_path):
+def test_device_group_shape_policy_and_meta(monkeypatch, tmp_path, config_path):
     data = _export(monkeypatch, tmp_path, config_path, "--device-group", "Fairbanks")
     assert data["meta"]["device_group"] == "Fairbanks"
     assert data["meta"]["device_group_chain"] == ["Fairbanks", "Campus"]
     assert data["meta"]["vsys"] is None
     assert data["meta"]["schema_version"] == "1.2"
+    # Pre-rulebase merges top-down: shared before Fairbanks
+    sec = data["policy"]["security_rules"]
+    assert [r["name"] for r in sec] == ["shared-rule", "fbx-rule"]
+    assert all(r["rulebase"] == "pre" for r in sec)
     for key in POLICY_KEYS:
-        assert data["policy"][key] == []
+        if key != "security_rules":
+            assert data["policy"][key] == []
     assert data["zones"] == []
     assert data["network"]["virtual_routers"] == []
     assert data["network"]["interfaces"]["ethernet"] == []
@@ -179,7 +184,7 @@ def test_objects_only_shape_and_meta(monkeypatch, tmp_path, config_path):
     assert data["objects"]["certificates"] == []
     assert data["objects"]["gp_portals"] == []
     infos = [w for w in data["migration_warnings"] if w["severity"] == "info"
-             and "objects-only" in w["message"]]
+             and "pre/post-rulebase policy" in w["message"]]
     assert len(infos) == 1
 
 
@@ -565,7 +570,7 @@ def test_unexported_containers_warning(monkeypatch, tmp_path):
             if "but not exported" in w["message"] and w["severity"] == "info"]
     assert len(msgs) == 1
     assert "Leaf/dynamic-user-group" in msgs[0] and "Leaf/region" in msgs[0]
-    assert "Leaf/pre-rulebase" in msgs[0]
+    assert "Leaf/pre-rulebase" not in msgs[0]
 
 
 def test_no_ancestors_own_objects_and_unresolved_warning(monkeypatch, tmp_path):

@@ -116,14 +116,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--device-group", metavar="NAME", default=None,
-        help="Panorama device group to use as the object root instead of a "
-             "vsys (objects only; merges parent device groups and shared). "
+        help="Panorama device group to export/view instead of a vsys "
+             "(merges objects and pre/post-rulebase policy from parent "
+             "device groups and shared; viewer mode shows objects only). "
              "Cannot be combined with --vsys.",
     )
     parser.add_argument(
         "--no-ancestors", action="store_true",
         help="With --device-group: export only the named group's own objects "
-             "(plus shared unless --no-shared), not its parent groups'.",
+             "and policy (plus shared unless --no-shared), not its parent groups'.",
     )
     parser.add_argument(
         "-g", "--grep",
@@ -472,7 +473,7 @@ def main() -> None:
     console.print(Panel(
         f"[bold]PAN-OS Config:[/bold] {escape(args.config)}\n"
         + (f"[dim]device group:[/dim] {escape(args.device_group)} "
-           f"(objects only; chain: {escape(' > '.join(device_scope.chain))})  |  "
+           f"(viewer: objects only; chain: {escape(' > '.join(device_scope.chain))})  |  "
            if device_scope else (
                f"[dim]vsys:[/dim] {escape(args.vsys)}  |  "
                if vsys_root is not None
