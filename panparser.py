@@ -372,6 +372,14 @@ class _ViewerConsole(Console):
         _exit_on_broken_pipe()
 
 
+def _is_real_dir(path: str) -> bool:
+    """Return True if path is an actual directory (not a symlink to one)."""
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 def main() -> None:
     args = parse_args()
     if args.normalize_names and not args.output:
@@ -409,12 +417,14 @@ def main() -> None:
     # --output: write JSON export and exit; do not start the display pipeline
     if args.output:
         from export.writer import NameCollisionError, build_export, write_export
-        # Overwrite guard applies to existing files only. A directory is never
-        # overwriteable, so don't advise --force for it — let write_export raise
-        # IsADirectoryError, caught below as a clean boundary error (issue #99).
+        # Overwrite guard applies to existing destinations only. lexists (not
+        # exists) so a dangling symlink at the output path still trips the
+        # guard instead of passing to write_export (CWE-59). A directory is
+        # never overwriteable, so don't advise --force for it — let write_export
+        # raise, caught below as a clean boundary error (issue #99).
         if (
-            os.path.exists(args.output)
-            and not os.path.isdir(args.output)
+            os.path.lexists(args.output)
+            and not _is_real_dir(args.output)
             and not args.force
         ):
             print(
@@ -442,7 +452,7 @@ def main() -> None:
         try:
             write_export(data, args.output, force=args.force)
         except FileExistsError as e:
-            if not args.force and not os.path.isdir(args.output):
+            if not args.force and not _is_real_dir(args.output):
                 print(
                     f"Error: '{args.output}' already exists. Use --force to overwrite.",
                     file=sys.stderr,
