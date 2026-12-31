@@ -19,7 +19,6 @@ Panorama inheritance is flattened here into one synthetic root:
 """
 from __future__ import annotations
 
-import copy
 from typing import NamedTuple
 from xml.etree.ElementTree import Element, SubElement
 
@@ -68,23 +67,46 @@ class DeviceGroupScope(NamedTuple):
     include_shared: bool = True
 
 
+def _clone_element(elem: Element) -> Element:
+    """Iteratively deep-copy an Element subtree without Python recursion."""
+    root_copy = Element(elem.tag, dict(elem.attrib))
+    root_copy.text = elem.text
+    root_copy.tail = elem.tail
+    stack: list[tuple[Element, Element]] = [(elem, root_copy)]
+    while stack:
+        src_node, dst_node = stack.pop()
+        for child in src_node:
+            child_copy = Element(child.tag, dict(child.attrib))
+            child_copy.text = child.text
+            child_copy.tail = child.tail
+            dst_node.append(child_copy)
+            if len(child):
+                stack.append((child, child_copy))
+    return root_copy
+
+
 def _merge(dst: Element, src: Element, top: bool) -> None:
     """Merge src's object containers into dst; entries already in dst win."""
-    have = {e.get("name") for e in dst if e.tag == "entry"}
-    for child in src:
-        if top and child.tag in _NON_OBJECT_TAGS:
-            continue
-        if child.tag == "entry":
-            if child.get("name") not in have:
-                dst.append(copy.deepcopy(child))
-                have.add(child.get("name"))
-        elif len(child):
-            sub = dst.find(child.tag)
-            if sub is None:
-                sub = SubElement(dst, child.tag)
-            _merge(sub, child, False)
-        elif dst.find(child.tag) is None:
-            dst.append(copy.deepcopy(child))
+    stack: list[tuple[Element, Element, bool]] = [(dst, src, top)]
+    while stack:
+        cur_dst, cur_src, is_top = stack.pop()
+        have = {e.get("name") for e in cur_dst if e.tag == "entry"}
+        next_pairs: list[tuple[Element, Element, bool]] = []
+        for child in cur_src:
+            if is_top and child.tag in _NON_OBJECT_TAGS:
+                continue
+            if child.tag == "entry":
+                if child.get("name") not in have:
+                    cur_dst.append(_clone_element(child))
+                    have.add(child.get("name"))
+            elif len(child):
+                sub = cur_dst.find(child.tag)
+                if sub is None:
+                    sub = SubElement(cur_dst, child.tag)
+                next_pairs.append((sub, child, False))
+            elif cur_dst.find(child.tag) is None:
+                cur_dst.append(_clone_element(child))
+        stack.extend(reversed(next_pairs))
 
 
 def _merge_rulebases(
@@ -135,7 +157,7 @@ def _merge_rulebases(
                     continue
                 for entry in rules_el.findall("entry"):
                     if winner.get(entry.get("name", "")) == scope_name:
-                        entries.append(copy.deepcopy(entry))
+                        entries.append(_clone_element(entry))
 
             if entries:
                 if rb_el is None:

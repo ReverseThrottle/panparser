@@ -619,3 +619,141 @@ def test_resolving_twice_leaves_source_tree_unchanged():
     assert ET.tostring(second.root) == snap
     src = {id(e) for e in root.iter()}
     assert not any(id(e) in src for e in first.root.iter())
+
+
+def _deep_container_xml(depth: int, leaf_xml: str) -> str:
+    return ("<lvl>" * depth) + leaf_xml + ("</lvl>" * depth)
+
+
+def _walk_depth(elem: ET.Element, tag: str, depth: int) -> ET.Element | None:
+    cur: ET.Element | None = elem
+    for _ in range(depth):
+        if cur is None:
+            return None
+        cur = cur.find(tag)
+    return cur
+
+
+def test_deeply_nested_device_group_resolves_without_recursion_error():
+    depth = 5000
+    leaf_deep = _deep_container_xml(
+        depth,
+        "<entry name='clash'><val>leaf</val></entry>"
+        "<entry name='leaf-only'><val>1</val></entry>",
+    )
+    root_deep = _deep_container_xml(
+        depth,
+        "<entry name='clash'><val>root</val></entry>"
+        "<entry name='root-only'><val>2</val></entry>",
+    )
+    xml = (
+        "<config version='11.0.0'>"
+        "<shared>"
+        "<address><entry name='shared-a'><ip-netmask>10.0.0.1/32</ip-netmask></entry></address>"
+        "</shared>"
+        "<devices><entry name='localhost.localdomain'><device-group>"
+        "<entry name='Root'>"
+        "<address><entry name='root-a'><ip-netmask>10.0.1.1/32</ip-netmask></entry></address>"
+        f"{root_deep}"
+        "</entry>"
+        "<entry name='Leaf'><parent-dg>Root</parent-dg>"
+        "<address><entry name='leaf-a'><ip-netmask>10.0.2.1/32</ip-netmask></entry></address>"
+        f"{leaf_deep}"
+        "</entry>"
+        "</device-group></entry></devices>"
+        "</config>"
+    )
+    root = ET.fromstring(xml)
+    scope = resolve_device_group(root, "Leaf", root.find("shared"))
+
+    assert scope.chain == ["Leaf", "Root"]
+    assert scope.warnings == []
+
+    # Shallow objects still merge with normal precedence.
+    addr_names = [e.get("name") for e in scope.root.findall("address/entry")]
+    assert addr_names == ["leaf-a", "root-a", "shared-a"]
+
+    # Deeply nested entries merged iteratively with child-over-parent precedence.
+    bottom = _walk_depth(scope.root, "lvl", depth)
+    assert bottom is not None
+    entries = {e.get("name"): e.findtext("val") for e in bottom.findall("entry")}
+    assert entries == {"clash": "leaf", "leaf-only": "1", "root-only": "2"}
+
+    # Merged tree does not alias any nodes from the source tree.
+    src_ids = {id(e) for e in root.iter()}
+    assert not any(id(e) in src_ids for e in scope.root.iter())
+
+
+def test_deeply_nested_entry_clones_without_recursion_error():
+    depth = 5000
+    deep_inner = _deep_container_xml(depth, "<leaf>ok</leaf>")
+    xml = (
+        "<config version='11.0.0'>"
+        "<devices><entry name='localhost.localdomain'><device-group>"
+        "<entry name='Deep'>"
+        f"<address><entry name='deep-addr'>{deep_inner}</entry></address>"
+        "</entry>"
+        "</device-group></entry></devices>"
+        "</config>"
+    )
+    root = ET.fromstring(xml)
+    scope = resolve_device_group(root, "Deep", None)
+
+    entry = scope.root.find("address/entry")
+    assert entry is not None and entry.get("name") == "deep-addr"
+    bottom = _walk_depth(entry, "lvl", depth)
+    assert bottom is not None and bottom.findtext("leaf") == "ok"
+
+    src_ids = {id(e) for e in root.iter()}
+    assert not any(id(e) in src_ids for e in scope.root.iter())
+
+
+def test_deeply_nested_device_group_cli_export(monkeypatch, tmp_path):
+    depth = 5000
+    deep_xml = _deep_container_xml(depth, "<leaf/>")
+    xml = (
+        "<config version='11.0.0'>"
+        "<devices><entry name='localhost.localdomain'><device-group>"
+        "<entry name='Deep'>"
+        "<address><entry name='ok-addr'><ip-netmask>10.9.0.1/32</ip-netmask></entry></address>"
+        f"{deep_xml}"
+        "</entry>"
+        "</device-group></entry></devices>"
+        "</config>"
+    )
+    path = tmp_path / "deep.xml"
+    path.write_text(xml, encoding="utf-8")
+
+    data = _export(monkeypatch, tmp_path, path, "--device-group", "Deep")
+    assert _names(data["objects"]["addresses"]) == ["ok-addr"]
+    assert data["meta"]["device_group_chain"] == ["Deep"]
+
+
+def test_deeply_nested_rulebase_entry_clones_without_recursion_error():
+    depth = 5000
+    deep_inner = _deep_container_xml(depth, "<leaf>ok</leaf>")
+    xml = (
+        "<config version='11.0.0'>"
+        "<devices><entry name='localhost.localdomain'><device-group>"
+        "<entry name='Deep'>"
+        "<pre-rulebase><security><rules>"
+        "<entry name='deep-rule'>"
+        f"{deep_inner}"
+        "<action>allow</action>"
+        "</entry>"
+        "</rules></security></pre-rulebase>"
+        "</entry>"
+        "</device-group></entry></devices>"
+        "</config>"
+    )
+    root = ET.fromstring(xml)
+    scope = resolve_device_group(root, "Deep", None)
+
+    rule = scope.root.find("pre-rulebase/security/rules/entry")
+    assert rule is not None and rule.get("name") == "deep-rule"
+    assert rule.findtext("action") == "allow"
+    bottom = _walk_depth(rule, "lvl", depth)
+    assert bottom is not None and bottom.findtext("leaf") == "ok"
+
+    src_ids = {id(e) for e in root.iter()}
+    assert not any(id(e) in src_ids for e in scope.root.iter())
