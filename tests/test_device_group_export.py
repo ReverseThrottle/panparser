@@ -434,6 +434,131 @@ def test_readonly_parent_wins_over_inline_with_warning(monkeypatch, tmp_path):
                for w in data["migration_warnings"])
 
 
+@pytest.mark.parametrize("readonly_entry", [
+    '<entry name="RootOnly"/>',
+    '<entry name="RootOnly"><parent-dg/></entry>',
+    '<entry name="RootOnly"><parent-dg>   </parent-dg></entry>',
+])
+def test_readonly_root_overrides_inline_parent_with_warning(
+    monkeypatch, tmp_path, readonly_entry
+):
+    xml = f"""
+    <config version="11.0.0">
+      <devices><entry name="localhost.localdomain"><device-group>
+        <entry name="Other">
+          <address><entry name="other-addr"><ip-netmask>10.8.0.1/32</ip-netmask></entry></address>
+        </entry>
+        <entry name="RootOnly">
+          <parent-dg>Other</parent-dg>
+          <address><entry name="root-only-addr"><ip-netmask>10.8.1.1/32</ip-netmask></entry></address>
+        </entry>
+      </device-group></entry></devices>
+      <readonly><devices><entry name="localhost.localdomain"><device-group>
+        {readonly_entry}
+        <entry name="Other"/>
+      </device-group></entry></devices></readonly>
+    </config>
+    """
+    path = tmp_path / "ro_root.xml"
+    path.write_text(xml, encoding="utf-8")
+    data = _export(monkeypatch, tmp_path, path, "--device-group", "RootOnly")
+    assert data["meta"]["device_group_chain"] == ["RootOnly"]
+    names = _names(data["objects"]["addresses"])
+    assert names == ["root-only-addr"]
+    assert "other-addr" not in names
+    warns = [
+        w for w in data["migration_warnings"]
+        if w["severity"] == "warn" and w["object_path"] == "meta/device_group"
+    ]
+    assert len(warns) == 1
+    assert "conflicting parents" in warns[0]["message"]
+    assert "'Other'" in warns[0]["message"]
+    assert "readonly" in warns[0]["message"]
+
+
+def test_inline_parent_followed_when_no_readonly_entry(monkeypatch, tmp_path):
+    xml = """
+    <config version="11.0.0">
+      <devices><entry name="localhost.localdomain"><device-group>
+        <entry name="Parent">
+          <address><entry name="parent-addr"><ip-netmask>10.8.0.1/32</ip-netmask></entry></address>
+        </entry>
+        <entry name="Child">
+          <parent-dg>Parent</parent-dg>
+          <address><entry name="child-addr"><ip-netmask>10.8.1.1/32</ip-netmask></entry></address>
+        </entry>
+      </device-group></entry></devices>
+    </config>
+    """
+    path = tmp_path / "no_ro.xml"
+    path.write_text(xml, encoding="utf-8")
+    data = _export(monkeypatch, tmp_path, path, "--device-group", "Child")
+    assert data["meta"]["device_group_chain"] == ["Child", "Parent"]
+    assert _names(data["objects"]["addresses"]) == ["child-addr", "parent-addr"]
+    assert not any(
+        "conflicting parents" in w["message"] for w in data["migration_warnings"]
+    )
+
+
+def test_readonly_parent_wins_over_unrelated_inline_parent(monkeypatch, tmp_path):
+    xml = """
+    <config version="11.0.0">
+      <devices><entry name="localhost.localdomain"><device-group>
+        <entry name="RealParent">
+          <address><entry name="real-addr"><ip-netmask>10.8.0.1/32</ip-netmask></entry></address>
+        </entry>
+        <entry name="InlineParent">
+          <address><entry name="inline-addr"><ip-netmask>10.8.2.1/32</ip-netmask></entry></address>
+        </entry>
+        <entry name="Child">
+          <parent-dg>InlineParent</parent-dg>
+          <address><entry name="child-addr"><ip-netmask>10.8.1.1/32</ip-netmask></entry></address>
+        </entry>
+      </device-group></entry></devices>
+      <readonly><devices><entry name="localhost.localdomain"><device-group>
+        <entry name="RealParent"/>
+        <entry name="InlineParent"/>
+        <entry name="Child"><parent-dg>RealParent</parent-dg></entry>
+      </device-group></entry></devices></readonly>
+    </config>
+    """
+    path = tmp_path / "ro_conflict.xml"
+    path.write_text(xml, encoding="utf-8")
+    data = _export(monkeypatch, tmp_path, path, "--device-group", "Child")
+    assert data["meta"]["device_group_chain"] == ["Child", "RealParent"]
+    assert _names(data["objects"]["addresses"]) == ["child-addr", "real-addr"]
+    warns = [
+        w for w in data["migration_warnings"]
+        if w["severity"] == "warn" and "conflicting parents" in w["message"]
+    ]
+    assert len(warns) == 1
+    assert "'InlineParent'" in warns[0]["message"]
+    assert "'RealParent'" in warns[0]["message"]
+
+
+def test_readonly_root_with_blank_inline_parent_no_warning(monkeypatch, tmp_path):
+    xml = """
+    <config version="11.0.0">
+      <devices><entry name="localhost.localdomain"><device-group>
+        <entry name="RootOnly">
+          <parent-dg>   </parent-dg>
+          <address><entry name="root-only-addr"><ip-netmask>10.8.1.1/32</ip-netmask></entry></address>
+        </entry>
+      </device-group></entry></devices>
+      <readonly><devices><entry name="localhost.localdomain"><device-group>
+        <entry name="RootOnly"/>
+      </device-group></entry></devices></readonly>
+    </config>
+    """
+    path = tmp_path / "ro_blank.xml"
+    path.write_text(xml, encoding="utf-8")
+    data = _export(monkeypatch, tmp_path, path, "--device-group", "RootOnly")
+    assert data["meta"]["device_group_chain"] == ["RootOnly"]
+    assert not any(
+        w["severity"] == "warn" for w in data["migration_warnings"]
+    )
+
+
 def test_unexported_containers_warning(monkeypatch, tmp_path):
     data = _hier_export(monkeypatch, tmp_path, "--device-group", "Leaf")
     msgs = [w["message"] for w in data["migration_warnings"]

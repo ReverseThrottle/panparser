@@ -88,20 +88,31 @@ def _parent_of(config_root: Element, dg: Element,
     """Parent group name. <readonly> (Panorama's maintained hierarchy) wins
     over an inline <parent-dg>; a disagreement adds a warning."""
     inline = (dg.findtext("parent-dg") or "").strip() or None
-    readonly = None
+    readonly_found = False
+    readonly: str | None = None
     for entry in config_root.findall(
         "readonly/devices/entry/device-group/entry"
     ):
         if entry.get("name") == dg.get("name"):
+            readonly_found = True
             readonly = (entry.findtext("parent-dg") or "").strip() or None
             break
-    if inline and readonly and inline != readonly:
-        warnings.append(
-            f"Device group '{dg.get('name')}' has conflicting parents: inline "
-            f"parent-dg '{inline}' vs readonly '{readonly}'; using the "
-            f"readonly value '{readonly}'."
-        )
-    return readonly or inline
+    if readonly_found:
+        if inline and inline != readonly:
+            if readonly is not None:
+                warnings.append(
+                    f"Device group '{dg.get('name')}' has conflicting parents: "
+                    f"inline parent-dg '{inline}' vs readonly '{readonly}'; "
+                    f"using the readonly value '{readonly}'."
+                )
+            else:
+                warnings.append(
+                    f"Device group '{dg.get('name')}' has conflicting parents: "
+                    f"inline parent-dg '{inline}' vs readonly (no parent / root); "
+                    "using the readonly hierarchy (no parent)."
+                )
+        return readonly
+    return inline
 
 
 def resolve_device_group(config_root: Element, name: str,
