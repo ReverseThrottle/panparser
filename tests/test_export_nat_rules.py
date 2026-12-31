@@ -132,6 +132,106 @@ class TestExportNatRules:
         assert rule["source_translation"] == {
             "dynamic_ip": {"translated_address": ["pool-addr"]},
         }
+        assert "_migration_notes" not in rule
+
+    def test_source_translation_dynamic_ip_fallback_translated_address(self):
+        inner = """
+        <source-translation>
+          <dynamic-ip>
+            <fallback>
+              <translated-address><member>137.229.47.124</member></translated-address>
+            </fallback>
+            <translated-address><member>137.229.47.71-137.229.47.123</member></translated-address>
+          </dynamic-ip>
+        </source-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner, name="172.20.163.0-24")))[0]
+        assert rule["source_translation"] == {
+            "dynamic_ip": {
+                "translated_address": ["137.229.47.71-137.229.47.123"],
+                "fallback_type": "translated_address",
+                "fallback_address": ["137.229.47.124"],
+            },
+        }
+        assert "_migration_notes" not in rule
+
+    def test_source_translation_dynamic_ip_fallback_multiple_members(self):
+        inner = """
+        <source-translation>
+          <dynamic-ip>
+            <fallback>
+              <translated-address>
+                <member>198.51.100.10</member>
+                <member>198.51.100.11</member>
+              </translated-address>
+            </fallback>
+            <translated-address><member>198.51.100.1-198.51.100.9</member></translated-address>
+          </dynamic-ip>
+        </source-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner)))[0]
+        assert rule["source_translation"] == {
+            "dynamic_ip": {
+                "translated_address": ["198.51.100.1-198.51.100.9"],
+                "fallback_type": "translated_address",
+                "fallback_address": ["198.51.100.10", "198.51.100.11"],
+            },
+        }
+        assert "_migration_notes" not in rule
+
+    def test_source_translation_dynamic_ip_empty_fallback_ignored(self):
+        inner = """
+        <source-translation>
+          <dynamic-ip>
+            <fallback/>
+            <translated-address><member>pool-addr</member></translated-address>
+          </dynamic-ip>
+        </source-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner)))[0]
+        assert rule["source_translation"] == {
+            "dynamic_ip": {"translated_address": ["pool-addr"]},
+        }
+        assert "_migration_notes" not in rule
+
+    def test_source_translation_dynamic_ip_fallback_interface_address_noted(self):
+        inner = """
+        <source-translation>
+          <dynamic-ip>
+            <fallback>
+              <interface-address>
+                <interface>ethernet1/1</interface>
+                <ip>192.0.2.1/24</ip>
+              </interface-address>
+            </fallback>
+            <translated-address><member>192.0.2.10-192.0.2.20</member></translated-address>
+          </dynamic-ip>
+        </source-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner, name="iface-fb")))[0]
+        assert rule["source_translation"] == {
+            "dynamic_ip": {"translated_address": ["192.0.2.10-192.0.2.20"]},
+        }
+        assert "_migration_notes" in rule
+        assert "source-translation/dynamic-ip/fallback/interface-address" in rule["_migration_notes"][0]
+
+    def test_source_translation_dynamic_ip_unmapped_fallback_shape_noted(self):
+        inner = """
+        <source-translation>
+          <dynamic-ip>
+            <fallback>
+              <translated-address>137.229.47.124</translated-address>
+            </fallback>
+            <translated-address><member>137.229.47.71-137.229.47.123</member></translated-address>
+          </dynamic-ip>
+        </source-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner, name="scalar-fb")))[0]
+        assert rule["source_translation"] == {
+            "dynamic_ip": {"translated_address": ["137.229.47.71-137.229.47.123"]},
+        }
+        assert "_migration_notes" in rule
+        assert "source-translation/dynamic-ip/fallback" in rule["_migration_notes"][0]
 
     def test_source_translation_static_ip_bi_directional(self):
         inner = """
@@ -301,6 +401,107 @@ class TestExportNatRules:
         for name, rule in rules.items():
             if name != "nat-dipp-iface":
                 assert "to_interface" not in rule, name
+
+    def test_build_export_dynamic_ip_fallback_172_20_163_0_24_shape(self):
+        """End-to-end build_export test mirroring rule 172.20.163.0-24."""
+        from export.writer import build_export
+
+        root = ET.fromstring("<config version='11.1.0'/>")
+        vsys = _vsys("""
+        <rulebase><nat><rules>
+          <entry name="172.20.163.0-24">
+            <from><member>inside</member></from>
+            <to><member>outside</member></to>
+            <source><member>172.20.163.0/24</member></source>
+            <destination><member>any</member></destination>
+            <service>any</service>
+            <source-translation>
+              <dynamic-ip>
+                <fallback>
+                  <translated-address><member>137.229.47.124</member></translated-address>
+                </fallback>
+                <translated-address><member>137.229.47.71-137.229.47.123</member></translated-address>
+              </dynamic-ip>
+            </source-translation>
+          </entry>
+          <entry name="plain-dynamic-ip">
+            <from><member>inside</member></from>
+            <to><member>outside</member></to>
+            <source><member>10.0.0.0/24</member></source>
+            <destination><member>any</member></destination>
+            <service>any</service>
+            <source-translation>
+              <dynamic-ip>
+                <translated-address><member>198.51.100.1-198.51.100.10</member></translated-address>
+              </dynamic-ip>
+            </source-translation>
+          </entry>
+        </rules></nat></rulebase>
+        """)
+        data = build_export(root, vsys, None, None, "uaf-core-fw.xml", "vsys1")
+        rules = {r["name"]: r for r in data["policy"]["nat_rules"]}
+
+        assert rules["172.20.163.0-24"]["source_translation"] == {
+            "dynamic_ip": {
+                "translated_address": ["137.229.47.71-137.229.47.123"],
+                "fallback_type": "translated_address",
+                "fallback_address": ["137.229.47.124"],
+            },
+        }
+        assert "_migration_notes" not in rules["172.20.163.0-24"]
+        assert rules["plain-dynamic-ip"]["source_translation"] == {
+            "dynamic_ip": {
+                "translated_address": ["198.51.100.1-198.51.100.10"],
+            },
+        }
+        assert "_migration_notes" not in rules["plain-dynamic-ip"]
+        assert data["migration_warnings"] == []
+
+        import pytest
+
+        pytest.importorskip("scm")
+        from scm.models.network.nat_rules import DynamicIp
+
+        for rule in rules.values():
+            DynamicIp(**rule["source_translation"]["dynamic_ip"])
+
+    def test_build_export_surfaces_unmapped_dynamic_ip_fallback_warning(self):
+        """Unmapped <dynamic-ip>/<fallback> becomes a rule note and migration warning."""
+        from export.writer import build_export
+
+        root = ET.fromstring("<config version='11.1.0'/>")
+        vsys = _vsys("""
+        <rulebase><nat><rules>
+          <entry name="iface-fallback-rule">
+            <source-translation>
+              <dynamic-ip>
+                <fallback>
+                  <interface-address>
+                    <interface>ethernet1/1</interface>
+                    <ip>192.0.2.1/24</ip>
+                  </interface-address>
+                </fallback>
+                <translated-address><member>192.0.2.10-192.0.2.20</member></translated-address>
+              </dynamic-ip>
+            </source-translation>
+          </entry>
+        </rules></nat></rulebase>
+        """)
+        data = build_export(root, vsys, None, None, "test.xml", "vsys1")
+        rule = data["policy"]["nat_rules"][0]
+        assert "_migration_notes" not in rule
+        by_path = {w["object_path"]: w for w in data["migration_warnings"]}
+        assert "policy/nat_rules/iface-fallback-rule" in by_path
+        w = by_path["policy/nat_rules/iface-fallback-rule"]
+        assert w["severity"] == "warn"
+        assert "interface-address" in w["message"]
+
+        import pytest
+
+        pytest.importorskip("scm")
+        from scm.models.network.nat_rules import DynamicIp
+
+        DynamicIp(**rule["source_translation"]["dynamic_ip"])
 
 
 # ── build_export integration: UTURN_OWL_Allin1 shape ─────────────────────────
