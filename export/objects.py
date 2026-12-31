@@ -2956,6 +2956,11 @@ def export_custom_applications(vsys_root, shared_root=None) -> list[dict]:
     Merges via iter_entries (vsys first, then shared), matching the viewer
     (get_applications) and the #107 shared-merge convention: an entry present
     in both scopes appears twice, one per scope — no dedupe.
+
+    Default ports (<default><port><member>) are exported as ``ports`` — member
+    text verbatim, in XML order — matching the viewer's Default Port(s) column
+    and SCM ApplicationCreateModel.ports. default/ident-by-ip-protocol has no
+    matching field in pan-scm-sdk 0.14.0 and is intentionally not exported.
     """
     out = []
     for entry, _ in iter_entries(vsys_root, shared_root, "application"):
@@ -2975,6 +2980,9 @@ def export_custom_applications(vsys_root, shared_root=None) -> list[dict]:
         desc = entry.findtext("description") or ""
         if desc:
             d["description"] = desc
+        ports = get_members(entry, "default/port/member")
+        if ports:
+            d["ports"] = ports
         out.append(d)
     out.sort(key=lambda x: x["name"].lower())
     return out
