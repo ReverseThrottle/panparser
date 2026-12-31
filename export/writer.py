@@ -508,6 +508,31 @@ def build_export(
     custom_applications     = export_custom_applications(vsys_root, shared_root)
     application_filters     = export_application_filters(vsys_root, shared_root)
     schedules               = export_schedules(vsys_root, shared_root)
+
+    # Surface security-rule migration notes (HIP profile prerequisites and
+    # active unsupported PAN-OS rule children) and pop _migration_notes so
+    # exported rule dicts remain strictly valid for pan-scm-sdk
+    # SecurityRuleCreateModel (extra="forbid"). Also flag schedule references
+    # not defined in objects.schedules.
+    exported_schedule_names = {s["name"] for s in schedules}
+    for rule in security_rules:
+        for note in rule.pop("_migration_notes", []):
+            warnings.append({
+                "severity": "warn",
+                "object_path": f"policy/security_rules/{rule['name']}",
+                "message": note,
+            })
+        sched = rule.get("schedule")
+        if sched and sched not in exported_schedule_names:
+            warnings.append({
+                "severity": "warn",
+                "object_path": f"policy/security_rules/{rule['name']}",
+                "message": (
+                    f"Security rule '{rule['name']}' references schedule '{sched}', "
+                    "which is not defined in objects.schedules (e.g. Panorama-inherited). "
+                    "Ensure the schedule exists in SCM before pushing this rule."
+                ),
+            })
     edls                    = export_edls(vsys_root, shared_root)
     log_forwarding_profiles  = export_log_forwarding_profiles(vsys_root, shared_root)
     # Auth/server profiles merge vsys + shared scopes (#122, #107 convention):

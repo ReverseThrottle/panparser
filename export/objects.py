@@ -318,6 +318,48 @@ def _extract_profile_setting(rule: Element) -> dict | None:
     return None
 
 
+_HANDLED_SECURITY_RULE_TAGS = frozenset({
+    "action",
+    "application",
+    "category",
+    "description",
+    "destination",
+    "destination-hip",
+    "disabled",
+    "from",
+    "hip-profiles",
+    "log-end",
+    "log-setting",
+    "log-start",
+    "negate-destination",
+    "negate-source",
+    "profile-setting",
+    "schedule",
+    "service",
+    "source",
+    "source-hip",
+    "source-user",
+    "tag",
+    "to",
+})
+
+
+def _is_active_rule_child(el: Element) -> bool:
+    """True if an unhandled security-rule child carries non-default config."""
+    if el.tag == "rule-type":
+        val = (el.text or "").strip().lower()
+        return bool(val) and val != "universal"
+    if el.tag == "follow-c2s-flow":
+        return True
+    children = list(el)
+    if not children:
+        if el.attrib:
+            return True
+        val = (el.text or "").strip().lower()
+        return bool(val) and val not in ("no", "any")
+    return any(_is_active_rule_child(c) for c in children)
+
+
 def export_security_rules(vsys_root) -> list[dict]:
     out = []
     if vsys_root is None:
@@ -343,9 +385,21 @@ def export_security_rules(vsys_root) -> list[dict]:
         negate_src = rule.findtext("negate-source") == "yes"
         negate_dst = rule.findtext("negate-destination") == "yes"
         profile_setting = _extract_profile_setting(rule)
+        schedule = (rule.findtext("schedule") or "").strip()
 
         categories = get_members(rule, "category/member")
         source_users = get_members(rule, "source-user/member")
+        src_hip = get_members(rule, "source-hip/member")
+        legacy_hip = get_members(rule, "hip-profiles/member")
+        shadowed_legacy_hip = False
+        if not src_hip and legacy_hip:
+            src_hip = legacy_hip
+        elif src_hip and legacy_hip:
+            src_hip_set = set(src_hip)
+            shadowed_legacy_hip = any(
+                m.lower() != "any" and m not in src_hip_set for m in legacy_hip
+            )
+        dst_hip = get_members(rule, "destination-hip/member")
 
         d: dict = {
             "name": name,
@@ -377,6 +431,37 @@ def export_security_rules(vsys_root) -> list[dict]:
             d["negate_destination"] = True
         if profile_setting:
             d["profile_setting"] = profile_setting
+        if schedule:
+            d["schedule"] = schedule
+        if src_hip:
+            d["source_hip"] = src_hip
+        if dst_hip:
+            d["destination_hip"] = dst_hip
+
+        non_any_src_hip = [m for m in src_hip if m.lower() != "any"]
+        non_any_dst_hip = [m for m in dst_hip if m.lower() != "any"]
+        if non_any_src_hip or non_any_dst_hip:
+            hip_parts = []
+            if non_any_src_hip:
+                hip_parts.append(f"source-hip ({', '.join(non_any_src_hip)})")
+            if non_any_dst_hip:
+                hip_parts.append(f"destination-hip ({', '.join(non_any_dst_hip)})")
+            d.setdefault("_migration_notes", []).append(
+                f"references HIP profile(s) via {'; '.join(hip_parts)} — "
+                "panparser does not export HIP objects/profiles; create them in SCM "
+                "before pushing this rule"
+            )
+
+        unsupported: list[str] = []
+        if shadowed_legacy_hip:
+            unsupported.append("hip-profiles")
+        for child in rule:
+            if child.tag in _HANDLED_SECURITY_RULE_TAGS:
+                continue
+            if child.tag not in unsupported and _is_active_rule_child(child):
+                unsupported.append(child.tag)
+        _note_unsupported(d, unsupported)
+
         out.append(d)
     return out
 

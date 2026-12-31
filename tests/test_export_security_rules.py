@@ -264,3 +264,244 @@ class TestExportSecurityRules:
         assert rule["log_start"] is True
         assert rule["log_end"] is False
         assert rule["log_setting"] == "forward-to-panorama"
+
+    def test_schedule_exported_when_present_and_omitted_when_empty(self):
+        xml = """
+        <rulebase><security><rules>
+          <entry name="business-only">
+            <action>allow</action>
+            <schedule>business-hours</schedule>
+          </entry>
+          <entry name="empty-sched">
+            <action>allow</action>
+            <schedule>   </schedule>
+          </entry>
+        </rules></security></rulebase>
+        """
+        rules = {r["name"]: r for r in export_security_rules(_vsys(xml))}
+        assert rules["business-only"]["schedule"] == "business-hours"
+        assert "_migration_notes" not in rules["business-only"]
+        assert "schedule" not in rules["empty-sched"]
+        assert "_migration_notes" not in rules["empty-sched"]
+
+    def test_source_and_destination_hip_exported_and_non_any_flagged(self):
+        xml = """
+        <rulebase><security><rules>
+          <entry name="hip-restricted">
+            <action>allow</action>
+            <source-hip><member>Corp-Compliant</member><member>Managed-OS</member></source-hip>
+            <destination-hip><member>PCI-Server</member></destination-hip>
+          </entry>
+          <entry name="hip-any">
+            <action>allow</action>
+            <source-hip><member>any</member></source-hip>
+            <destination-hip><member>any</member></destination-hip>
+          </entry>
+        </rules></security></rulebase>
+        """
+        rules = {r["name"]: r for r in export_security_rules(_vsys(xml))}
+        r_hip = rules["hip-restricted"]
+        assert r_hip["source_hip"] == ["Corp-Compliant", "Managed-OS"]
+        assert r_hip["destination_hip"] == ["PCI-Server"]
+        notes = " ".join(r_hip.get("_migration_notes", []))
+        assert "Corp-Compliant" in notes
+        assert "Managed-OS" in notes
+        assert "PCI-Server" in notes
+
+        r_any = rules["hip-any"]
+        assert r_any["source_hip"] == ["any"]
+        assert r_any["destination_hip"] == ["any"]
+        assert "_migration_notes" not in r_any
+
+    def test_legacy_hip_profiles_maps_to_source_hip(self):
+        xml = """
+        <rulebase><security><rules>
+          <entry name="legacy-hip">
+            <action>allow</action>
+            <hip-profiles><member>Legacy-HIP</member></hip-profiles>
+          </entry>
+          <entry name="legacy-hip-any">
+            <action>allow</action>
+            <hip-profiles><member>any</member></hip-profiles>
+          </entry>
+        </rules></security></rulebase>
+        """
+        rules = {r["name"]: r for r in export_security_rules(_vsys(xml))}
+        assert rules["legacy-hip"]["source_hip"] == ["Legacy-HIP"]
+        assert any("Legacy-HIP" in n for n in rules["legacy-hip"].get("_migration_notes", []))
+        assert rules["legacy-hip-any"]["source_hip"] == ["any"]
+        assert "_migration_notes" not in rules["legacy-hip-any"]
+
+    def test_conflicting_source_hip_and_legacy_hip_profiles_noted(self):
+        xml = """
+        <rulebase><security><rules>
+          <entry name="dual-hip">
+            <action>allow</action>
+            <source-hip><member>New-HIP</member></source-hip>
+            <hip-profiles><member>Old-HIP</member></hip-profiles>
+          </entry>
+        </rules></security></rulebase>
+        """
+        rule = export_security_rules(_vsys(xml))[0]
+        assert rule["source_hip"] == ["New-HIP"]
+        notes = " ".join(rule.get("_migration_notes", []))
+        assert "hip-profiles" in notes
+        assert "New-HIP" in notes
+
+    def test_unread_active_children_produce_migration_notes(self):
+        xml = """
+        <rulebase><security><rules>
+          <entry name="restricted-extra">
+            <action>allow</action>
+            <rule-type>intrazone</rule-type>
+            <option><disable-server-response-inspection>yes</disable-server-response-inspection></option>
+            <qos><marking><ip-dscp>ef</ip-dscp></marking></qos>
+            <icmp-unreachable>yes</icmp-unreachable>
+            <source-imsi><member>310410</member></source-imsi>
+            <target><devices><entry name="007200001234"/></devices></target>
+          </entry>
+        </rules></security></rulebase>
+        """
+        rule = export_security_rules(_vsys(xml))[0]
+        notes = " ".join(rule.get("_migration_notes", []))
+        for tag in ("rule-type", "option", "qos", "icmp-unreachable", "source-imsi", "target"):
+            assert tag in notes, f"expected dropped tag {tag!r} in notes: {notes!r}"
+
+    def test_benign_default_unread_children_do_not_warn(self):
+        xml = """
+        <rulebase><security><rules>
+          <entry name="defaults-only">
+            <action>allow</action>
+            <rule-type>universal</rule-type>
+            <option><disable-server-response-inspection>no</disable-server-response-inspection></option>
+            <icmp-unreachable>no</icmp-unreachable>
+            <target><negate>no</negate><devices/></target>
+            <source-imsi><member>any</member></source-imsi>
+          </entry>
+        </rules></security></rulebase>
+        """
+        rule = export_security_rules(_vsys(xml))[0]
+        assert "_migration_notes" not in rule
+
+    def test_build_export_surfaces_security_rule_warnings_and_strips_notes(self):
+        """build_export moves _migration_notes to migration_warnings and strips _migration_notes."""
+        from export.writer import build_export
+
+        root = ET.fromstring("<config version='11.0.0'/>")
+        vsys = _vsys("""
+        <schedule>
+          <entry name="business-hours">
+            <schedule-type><recurring><daily><member>08:00-18:00</member></daily></recurring></schedule-type>
+          </entry>
+        </schedule>
+        <rulebase><security><rules>
+          <entry name="scheduled-ok">
+            <action>allow</action>
+            <schedule>business-hours</schedule>
+          </entry>
+          <entry name="scheduled-missing">
+            <action>allow</action>
+            <schedule>panorama-window</schedule>
+          </entry>
+          <entry name="hip-and-intrazone">
+            <action>allow</action>
+            <source-hip><member>Corp-Laptop</member></source-hip>
+            <rule-type>intrazone</rule-type>
+          </entry>
+        </rules></security></rulebase>
+        """)
+        data = build_export(root, vsys, None, None, "x.xml", "vsys1")
+        rules = {r["name"]: r for r in data["policy"]["security_rules"]}
+
+        # Exported rules preserve schedule and source_hip, with no leftover underscore keys.
+        assert rules["scheduled-ok"]["schedule"] == "business-hours"
+        assert rules["scheduled-missing"]["schedule"] == "panorama-window"
+        assert rules["hip-and-intrazone"]["source_hip"] == ["Corp-Laptop"]
+        for r in rules.values():
+            assert "_migration_notes" not in r
+
+        warns = data["migration_warnings"]
+        # Defined schedule emits no warning for scheduled-ok.
+        assert not [w for w in warns if w["object_path"] == "policy/security_rules/scheduled-ok"]
+
+        # Undefined schedule warns naming the rule and schedule.
+        missing_sched_warns = [
+            w for w in warns if w["object_path"] == "policy/security_rules/scheduled-missing"
+        ]
+        assert len(missing_sched_warns) == 1
+        assert missing_sched_warns[0]["severity"] == "warn"
+        assert "panorama-window" in missing_sched_warns[0]["message"]
+
+        # HIP and unsupported rule-type both surface under policy/security_rules/<name>.
+        hip_warns = [
+            w for w in warns if w["object_path"] == "policy/security_rules/hip-and-intrazone"
+        ]
+        combined = " ".join(w["message"] for w in hip_warns)
+        assert all(w["severity"] == "warn" for w in hip_warns)
+        assert "Corp-Laptop" in combined
+        assert "rule-type" in combined
+
+    def test_build_export_normalize_names_rewrites_schedule_reference(self):
+        from export.writer import build_export
+
+        root = ET.fromstring("<config version='11.0.0'/>")
+        vsys = _vsys("""
+        <schedule>
+          <entry name="business_hours_">
+            <schedule-type><recurring><daily><member>08:00-18:00</member></daily></recurring></schedule-type>
+          </entry>
+        </schedule>
+        <rulebase><security><rules>
+          <entry name="allow_work_">
+            <action>allow</action>
+            <schedule>business_hours_</schedule>
+          </entry>
+        </rules></security></rulebase>
+        """)
+        data = build_export(root, vsys, None, None, "x.xml", "vsys1", normalize_names=True)
+        assert data["objects"]["schedules"][0]["name"] == "business_hours"
+        rule = data["policy"]["security_rules"][0]
+        assert rule["name"] == "allow_work"
+        assert rule["schedule"] == "business_hours"
+        assert not [
+            w for w in data["migration_warnings"]
+            if w["object_path"].startswith("policy/security_rules/")
+        ]
+
+    def test_contract_with_scm_sdk(self):
+        """Exported security rules from build_export validate against SecurityRuleCreateModel."""
+        import pytest
+
+        pytest.importorskip("scm")
+        from scm.models.security.security_rules import SecurityRuleCreateModel
+        from export.writer import build_export
+
+        root = ET.fromstring("<config version='11.0.0'/>")
+        vsys = _vsys("""
+        <rulebase><security><rules>
+          <entry name="sdk-full">
+            <from><member>trust</member></from>
+            <to><member>untrust</member></to>
+            <source><member>any</member></source>
+            <destination><member>any</member></destination>
+            <source-hip><member>Corp-Compliant</member></source-hip>
+            <destination-hip><member>any</member></destination-hip>
+            <application><member>ssl</member></application>
+            <service><member>application-default</member></service>
+            <action>allow</action>
+            <schedule>business-hours</schedule>
+            <log-start>yes</log-start>
+            <log-end>no</log-end>
+            <rule-type>intrazone</rule-type>
+          </entry>
+        </rules></security></rulebase>
+        """)
+        data = build_export(root, vsys, None, None, "x.xml", "vsys1")
+        for rule in data["policy"]["security_rules"]:
+            payload = dict(rule)
+            payload["from"] = payload.pop("source_zone")
+            payload["to"] = payload.pop("destination_zone")
+            model = SecurityRuleCreateModel(folder="All", **payload)
+            assert model.schedule == "business-hours"
+            assert model.source_hip == ["Corp-Compliant"]
+            assert model.destination_hip == ["any"]
