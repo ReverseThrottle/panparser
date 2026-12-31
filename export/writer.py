@@ -488,8 +488,8 @@ def build_export(
     dos_protection_profiles         = export_dos_protection_profiles(vsys_root, shared_root)
     dos_protection_rules            = [] if dg else export_dos_protection_rules(vsys_root)
 
-    # Surface profile content SCM cannot represent (issue #67) the same way
-    # virtual-router notes are surfaced above.
+    # Surface profile and policy content SCM cannot represent (issue #67) the
+    # same way virtual-router notes are surfaced above.
     for export_key, profiles in (
         ("anti_spyware", anti_spyware_profiles),
         ("url_access", url_access_profiles),
@@ -504,17 +504,17 @@ def build_export(
                     "object_path": f"security_profiles/{export_key}/{profile['name']}",
                     "message": note,
                 })
-
-    # DoS rules: a rule defining both <aggregate> and <classified> keeps
-    # only aggregate (SCM oneOf); surface the dropped classified content
-    # the same way the profile-family notes above are surfaced.
-    for rule in dos_protection_rules:
-        for note in rule.get("_migration_notes", []):
-            warnings.append({
-                "severity": "warn",
-                "object_path": f"policy/dos_protection_rules/{rule['name']}",
-                "message": note,
-            })
+    for export_key, rules in (
+        ("decryption_rules", decryption_rules),
+        ("dos_protection_rules", dos_protection_rules),
+    ):
+        for rule in rules:
+            for note in rule.get("_migration_notes", []):
+                warnings.append({
+                    "severity": "warn",
+                    "object_path": f"policy/{export_key}/{rule['name']}",
+                    "message": note,
+                })
 
     custom_applications     = export_custom_applications(vsys_root, shared_root)
     application_filters     = export_application_filters(

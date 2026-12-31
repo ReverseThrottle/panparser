@@ -103,10 +103,50 @@ class TestExportDecryptionRules:
             rule = export_decryption_rules(_vsys(xml))[0]
             assert rule["type"] == {scm_key: {}}, panos_type
 
-    def test_unknown_type_falls_back_to_snake_case(self):
+    def test_unknown_type_text_dropped_and_noted(self):
         xml = _rules('<entry name="future"><type>some-new-type</type></entry>')
         rule = export_decryption_rules(_vsys(xml))[0]
-        assert rule["type"] == {"some_new_type": {}}
+        assert "type" not in rule
+        assert "type (some-new-type)" in rule["_migration_notes"][0]
+
+    def test_unknown_type_child_tag_dropped_and_noted(self):
+        xml = _rules('<entry name="future-child"><type><evil-type/></type></entry>')
+        rule = export_decryption_rules(_vsys(xml))[0]
+        assert "type" not in rule
+        assert "type (evil-type)" in rule["_migration_notes"][0]
+
+    def test_namespaced_type_tag_dropped_and_noted(self):
+        xml = _rules(
+            '<entry name="ns-type"><type xmlns:x="http://evil.example">'
+            '<x:ssl-forward-proxy/></type></entry>'
+        )
+        rule = export_decryption_rules(_vsys(xml))[0]
+        assert "type" not in rule
+        assert "{http://evil.example}ssl-forward-proxy" in rule["_migration_notes"][0]
+
+    def test_empty_type_element_omits_type_without_note(self):
+        xml = _rules('<entry name="empty-type"><type/></entry>')
+        rule = export_decryption_rules(_vsys(xml))[0]
+        assert "type" not in rule
+        assert "_migration_notes" not in rule
+
+    def test_unknown_type_surfaced_as_build_export_warning(self):
+        from export.writer import build_export
+
+        data = build_export(
+            ET.fromstring("<config version='11.1.0'/>"),
+            _vsys(_rules('<entry name="bad-dec"><type><bogus-proxy/></type></entry>')),
+            None,
+            None,
+            "test.xml",
+            "vsys1",
+        )
+        rule = data["policy"]["decryption_rules"][0]
+        assert "type" not in rule
+        by_path = {w["object_path"]: w for w in data["migration_warnings"]}
+        assert "policy/decryption_rules/bad-dec" in by_path
+        assert "type (bogus-proxy)" in by_path["policy/decryption_rules/bad-dec"]["message"]
+        assert by_path["policy/decryption_rules/bad-dec"]["severity"] == "warn"
 
     def test_no_type_element_omits_type(self):
         xml = _rules('<entry name="notype"><action>no-decrypt</action></entry>')
