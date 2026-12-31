@@ -1670,7 +1670,12 @@ def export_authentication_rules(vsys_root) -> list[dict]:
 
 
 def export_pbf_rules(vsys_root) -> list[dict]:
-    """Export policy-based forwarding rules."""
+    """Export policy-based forwarding rules.
+
+    PAN-OS PBF source zones live under ``from/zone/member`` (same path the
+    viewer reads), not the flat ``from/member`` used by security/NAT rules.
+    SCM PbfRule.from_ is a nested ``{"zone": [...]}`` model and has no ``to``.
+    """
     out = []
     if vsys_root is None:
         return out
@@ -1679,7 +1684,8 @@ def export_pbf_rules(vsys_root) -> list[dict]:
         return out
     for rule in container.findall("entry"):
         name = rule.get("name", "")
-        src_zones = get_members(rule, "from/member")
+        # Viewer: parsers/pbf.py and parsers/_data.py::get_pbf_rules
+        src_zones = get_members(rule, "from/zone/member")
         src_addrs = get_members(rule, "source/member")
         dst_addrs = get_members(rule, "destination/member")
         apps = get_members(rule, "application/member")

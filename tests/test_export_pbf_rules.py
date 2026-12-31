@@ -1,12 +1,14 @@
 """Field-asserting tests for export_pbf_rules() — issue #92 backfill.
 
 Covers all three PBF actions (forward / discard / no-pbf) and the forward
-sub-fields (egress interface, next-hop IP).
+sub-fields (egress interface, next-hop IP). Source zones are the nested
+PAN-OS ``<from><zone><member>`` shape (same path the viewer reads).
 """
 from __future__ import annotations
 
 from export.objects import export_pbf_rules
 from export_fixtures import vsys_root
+from viewer_harness import sample_roots
 
 
 def _rules(inner: str) -> str:
@@ -23,7 +25,7 @@ class TestExportPbfRules:
     def test_full_forward_rule(self):
         root = vsys_root(_rules("""
         <entry name="pbf-isp2">
-          <from><member>trust</member><member>dmz</member></from>
+          <from><zone><member>trust</member><member>dmz</member></zone></from>
           <source><member>10.10.0.0/16</member></source>
           <destination><member>any</member></destination>
           <application><member>web-browsing</member></application>
@@ -85,3 +87,33 @@ class TestExportPbfRules:
     def test_document_order_preserved(self):
         root = vsys_root(_rules('<entry name="z-pbf"/><entry name="a-pbf"/>'))
         assert [r["name"] for r in export_pbf_rules(root)] == ["z-pbf", "a-pbf"]
+
+    def test_nested_panos_from_zone_member(self):
+        """Real PAN-OS PBF XML nests zones under from/zone/member.
+
+        The flat from/member path never matches, so the exporter used to
+        silently widen every rule to from_.zone == ["any"].
+        """
+        root = vsys_root(_rules("""
+        <entry name="pbf-forward">
+          <from><zone><member>trust</member><member>dmz</member></zone></from>
+          <source><member>host-web</member></source>
+          <destination><member>any</member></destination>
+          <application><member>web-browsing</member></application>
+          <service><member>service-https</member></service>
+          <action><forward><egress-interface>ethernet1/2</egress-interface></forward></action>
+        </entry>
+        """))
+        assert export_pbf_rules(root)[0]["from_"] == {"zone": ["trust", "dmz"]}
+
+    def test_empty_from_element_defaults_to_any(self):
+        root = vsys_root(_rules('<entry name="empty-from"><from/></entry>'))
+        assert export_pbf_rules(root)[0]["from_"] == {"zone": ["any"]}
+
+    def test_sample_config_pbf_from_zones(self):
+        """Canonical sample (tests/sample_config.py) uses from/zone/member."""
+        vsys, _shared, _network = sample_roots()
+        rules = {r["name"]: r for r in export_pbf_rules(vsys)}
+        assert rules["pbf-forward"]["from_"] == {"zone": ["trust"]}
+        assert rules["pbf-discard"]["from_"] == {"zone": ["trust"]}
+        assert rules["pbf-noaction"]["from_"] == {"zone": ["trust"]}
