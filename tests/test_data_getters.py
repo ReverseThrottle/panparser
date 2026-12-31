@@ -177,6 +177,57 @@ def test_nat_rules_translation_modes(roots):
     assert both[8] == "src+dst"
     assert both[9] == "dst-nat → 10.1.1.50\nDIPP (ethernet1/2)"
     assert rows["nat-none"][8:10] == ("none", "")
+    assert rows["nat-dyn-dst"][8:10] == (
+        "src+dst",
+        "dst-nat → 10.25.36.72\nDIPP (ethernet1/1)",
+    )
+
+
+def test_nat_rules_dynamic_destination_translation():
+    """<dynamic-destination-translation> feeds nat_type and dst-nat text
+    identically to <destination-translation>; static wins when both exist."""
+    vsys = ET.fromstring(
+        "<vsys><rulebase><nat><rules>"
+        "<entry name='dyn-dst-only'>"
+        "<dynamic-destination-translation>"
+        "<translated-address>10.25.36.72</translated-address>"
+        "<translated-port>8443</translated-port>"
+        "</dynamic-destination-translation>"
+        "</entry>"
+        "<entry name='dyn-dst-port-only'>"
+        "<dynamic-destination-translation>"
+        "<translated-port>8443</translated-port>"
+        "</dynamic-destination-translation>"
+        "</entry>"
+        "<entry name='dyn-dst-with-src'>"
+        "<source-translation><dynamic-ip-and-port>"
+        "<interface-address><interface>ethernet1/1</interface></interface-address>"
+        "</dynamic-ip-and-port></source-translation>"
+        "<dynamic-destination-translation>"
+        "<translated-address>10.25.36.72</translated-address>"
+        "</dynamic-destination-translation>"
+        "</entry>"
+        "<entry name='both-dst-containers'>"
+        "<destination-translation>"
+        "<translated-address>10.1.1.10</translated-address>"
+        "<translated-port>443</translated-port>"
+        "</destination-translation>"
+        "<dynamic-destination-translation>"
+        "<translated-address>10.25.36.72</translated-address>"
+        "<translated-port>8443</translated-port>"
+        "</dynamic-destination-translation>"
+        "</entry>"
+        "</rules></nat></rulebase></vsys>"
+    )
+    rows = {r[1]: r for r in _data.get_nat_rules(vsys)}
+    assert rows["dyn-dst-only"][8:10] == ("dst-nat", "dst-nat → 10.25.36.72:8443")
+    assert rows["dyn-dst-port-only"][8:10] == ("dst-nat", "dst-nat → :8443")
+    assert rows["dyn-dst-with-src"][8:10] == (
+        "src+dst",
+        "dst-nat → 10.25.36.72\nDIPP (ethernet1/1)",
+    )
+    # Precedence (#150): static <destination-translation> wins when both exist.
+    assert rows["both-dst-containers"][8:10] == ("dst-nat", "dst-nat → 10.1.1.10:443")
 
 
 def test_dos_rules_protection_and_action(roots):

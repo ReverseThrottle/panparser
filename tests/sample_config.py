@@ -555,6 +555,20 @@ tests/viewer_harness.py expectations.
                   <source><member>any</member></source>
                   <destination><member>any</member></destination>
                 </entry>
+                <entry name="nat-dyn-dst">
+                  <from><member>trust</member></from>
+                  <to><member>untrust</member></to>
+                  <source><member>any</member></source>
+                  <destination><member>10.1.1.5</member></destination>
+                  <source-translation>
+                    <dynamic-ip-and-port>
+                      <interface-address><interface>ethernet1/1</interface></interface-address>
+                    </dynamic-ip-and-port>
+                  </source-translation>
+                  <dynamic-destination-translation>
+                    <translated-address>10.25.36.72</translated-address>
+                  </dynamic-destination-translation>
+                </entry>
               </rules>
             </nat>
             <dos>

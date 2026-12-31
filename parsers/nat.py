@@ -65,7 +65,12 @@ def render_nat_rules(vsys_root: Element | None, console, grep: str | None = None
 
 def _extract_nat_translation(rule: Element) -> tuple[str, str]:
     src_nat = rule.find("source-translation")
+    # Match exporter precedence (#150 / _extract_destination_translation in
+    # export/objects.py): static <destination-translation> wins when both
+    # containers are present.
     dst_nat = rule.find("destination-translation")
+    if dst_nat is None:
+        dst_nat = rule.find("dynamic-destination-translation")
 
     parts = []
     if dst_nat is not None:
