@@ -278,6 +278,10 @@ tests/viewer_harness.py expectations.
                   <ip-protocol><member>6</member></ip-protocol>
                 </ident-by-ip-protocol>
               </default>
+              <characteristic>
+                <member>evasive</member>
+                <member>used-by-malware</member>
+              </characteristic>
             </entry>
           </application>
           <application-group>

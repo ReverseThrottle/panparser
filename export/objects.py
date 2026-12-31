@@ -3097,7 +3097,53 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
 
 # ── Chunk 3: Applications, Schedules, EDLs, Server Profiles, Auth Profiles ───
 
-def export_custom_applications(vsys_root, shared_root=None) -> list[dict]:
+# Explicit PAN-OS <characteristic><member> -> SCM Application / ApplicationFilter
+# boolean field mapping (pan-scm-sdk==0.14.0 ApplicationCreateModel).
+# Includes the 'evades' spelling variant used in PAN-OS filter vocabulary.
+APPLICATION_CHARACTERISTIC_FIELDS: dict[str, str] = {
+    "evasive": "evasive",
+    "evades": "evasive",
+    "pervasive": "pervasive",
+    "excessive-bandwidth-use": "excessive_bandwidth_use",
+    "used-by-malware": "used_by_malware",
+    "transfers-files": "transfers_files",
+    "has-known-vulnerabilities": "has_known_vulnerabilities",
+    "tunnels-other-apps": "tunnels_other_apps",
+    "prone-to-misuse": "prone_to_misuse",
+    "no-certifications": "no_certifications",
+}
+
+
+def _extract_application_characteristics(
+    entry: Element,
+) -> tuple[dict[str, bool], list[str]]:
+    """Map <characteristic><member> tokens to SCM boolean fields.
+
+    Returns ``(bool_fields, unknown_tokens)``. Recognized tokens emit ``True``
+    only (absent tokens produce no ``False`` keys); distinct unrecognized
+    non-empty tokens are returned in XML order for migration warnings.
+    """
+    fields: dict[str, bool] = {}
+    unknown: list[str] = []
+    seen_unknown: set[str] = set()
+    for raw in get_members(entry, "characteristic/member"):
+        token = raw.strip()
+        if not token:
+            continue
+        scm_field = APPLICATION_CHARACTERISTIC_FIELDS.get(token)
+        if scm_field is not None:
+            fields[scm_field] = True
+        elif token not in seen_unknown:
+            seen_unknown.add(token)
+            unknown.append(token)
+    return fields, unknown
+
+
+def export_custom_applications(
+    vsys_root,
+    shared_root=None,
+    warnings: list[dict] | None = None,
+) -> list[dict]:
     """Export custom application definitions from vsys + shared scopes.
 
     Merges via iter_entries (vsys first, then shared), matching the viewer
@@ -3108,8 +3154,13 @@ def export_custom_applications(vsys_root, shared_root=None) -> list[dict]:
     text verbatim, in XML order — matching the viewer's Default Port(s) column
     and SCM ApplicationCreateModel.ports. default/ident-by-ip-protocol has no
     matching field in pan-scm-sdk 0.14.0 and is intentionally not exported.
+
+    Recognized <characteristic><member> tokens are mapped via
+    APPLICATION_CHARACTERISTIC_FIELDS to SCM ApplicationCreateModel booleans
+    (emitted only when True). Unrecognized tokens are appended to ``warnings``
+    when provided.
     """
-    out = []
+    entries: list[tuple[dict, list[str]]] = []
     for entry, _ in iter_entries(vsys_root, shared_root, "application"):
         name = entry.get("name", "")
         risk_raw = entry.findtext("risk")
@@ -3130,9 +3181,23 @@ def export_custom_applications(vsys_root, shared_root=None) -> list[dict]:
         ports = get_members(entry, "default/port/member")
         if ports:
             d["ports"] = ports
-        out.append(d)
-    out.sort(key=lambda x: x["name"].lower())
-    return out
+        char_fields, unknown_tokens = _extract_application_characteristics(entry)
+        d.update(char_fields)
+        entries.append((d, unknown_tokens))
+    entries.sort(key=lambda item: item[0]["name"].lower())
+    if warnings is not None:
+        for app, unknown_tokens in entries:
+            for token in unknown_tokens:
+                warnings.append({
+                    "severity": "warn",
+                    "object_path": f"objects/custom_applications/{app['name']}",
+                    "message": (
+                        f"Custom application '{app['name']}' has unrecognized "
+                        f"characteristic '{token}' which has no matching SCM "
+                        "Application boolean field and was skipped."
+                    ),
+                })
+    return [app for app, _ in entries]
 
 
 # PAN-OS <application-filter>/<characteristic>/<member> tokens -> SCM
