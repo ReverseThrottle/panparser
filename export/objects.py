@@ -416,17 +416,27 @@ def _extract_source_translation(rule: Element) -> dict | None:
 
 
 def _extract_destination_translation(rule: Element) -> dict | None:
-    dst_nat = rule.find("destination-translation")
-    if dst_nat is None:
-        return None
-    d: dict = {}
-    addr = dst_nat.findtext("translated-address")
-    port = dst_nat.findtext("translated-port")
-    if addr:
-        d["translated_address"] = addr
-    if port:
-        d["translated_port"] = int(port)
-    return d if d else None
+    # PAN-OS emits either <destination-translation> (static) or
+    # <dynamic-destination-translation> (dynamic destination NAT, e.g.
+    # UTURN_OWL_Allin1 in uaf-core-fw-20261221.xml); both containers carry
+    # the same <translated-address>/<translated-port> children, so they map
+    # to the same export shape. If a rule somehow carries both, the static
+    # form wins; the dynamic form is only consulted when the static one is
+    # absent or empty, so no translation is silently dropped either way.
+    for tag in ("destination-translation", "dynamic-destination-translation"):
+        dst_nat = rule.find(tag)
+        if dst_nat is None:
+            continue
+        d: dict = {}
+        addr = dst_nat.findtext("translated-address")
+        port = dst_nat.findtext("translated-port")
+        if addr:
+            d["translated_address"] = addr
+        if port:
+            d["translated_port"] = int(port)
+        if d:
+            return d
+    return None
 
 
 def _extract_gp_client_auth(container: Element) -> list[dict]:
