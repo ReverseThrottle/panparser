@@ -31,7 +31,7 @@ jobs:
           done
           git diff --check
           set +e
-          git grep -n -E '^(<<<<<<<|=======|>>>>>>>)($| )'
+          git grep -n -E '^(<<<<<<<|=======|>>>>>>>|\|\|\|\|\|\|\|)($| )'
           rc=$?
           set -e
           if [ "$rc" -eq 0 ]; then
@@ -46,7 +46,7 @@ jobs:
         run: python -m pip install --require-hashes -r .github/requirements-ci.txt
 
       - name: Verify pan-scm-sdk and IKE gateway model are importable
-        run: python -c "import scm; from scm.models.network.ike_gateway import IKEGatewayCreateModel"
+        run: python -c "import scm; from scm.models.network.ike_gateway import CertificateAuth, IKEGatewayCreateModel"
 
       - name: Verify IKE certificate-auth export contract (zero skips)
         run: |
@@ -67,7 +67,13 @@ jobs:
           skipped = sum(int(s.attrib.get("skipped", 0)) for s in suites)
           failures = sum(int(s.attrib.get("failures", 0)) for s in suites)
           errors = sum(int(s.attrib.get("errors", 0)) for s in suites)
-          executed = {tc.attrib.get("name", "") for tc in root.findall(".//testcase")}
+          executed = {
+              tc.attrib.get("name", "")
+              for tc in root.findall(".//testcase")
+              if tc.find("skipped") is None
+              and tc.find("failure") is None
+              and tc.find("error") is None
+          }
 
           assert total > 0, "Expected IKE contract tests to execute"
           assert failures == 0 and errors == 0, f"Unexpected failures={failures}, errors={errors}"

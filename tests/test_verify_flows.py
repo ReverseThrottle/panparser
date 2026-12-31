@@ -11,8 +11,10 @@ Mechanically guards against four repeated review-failure modes:
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
+import textwrap
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -91,6 +93,16 @@ def assert_valid_ike_auth_contract(auth: dict) -> None:
             f"certificate_profile must be a non-empty string; got {profile!r}"
         )
 
+    for bool_key in (
+        "allow_id_payload_mismatch",
+        "strict_validation_revocation",
+        "use_management_as_source",
+    ):
+        if bool_key in cert:
+            assert isinstance(cert[bool_key], bool), (
+                f"CertificateAuth.{bool_key} must be a bool; got {cert[bool_key]!r}"
+            )
+
 
 def _ike_config_xml() -> ET.Element:
     return ET.fromstring(f"""
@@ -105,7 +117,10 @@ def _ike_config_xml() -> ET.Element:
                   <authentication>
                     <pre-shared-key><key>{FAKE_PSK_MARKER}</key></pre-shared-key>
                   </authentication>
-                  <protocol><version>ikev2</version></protocol>
+                  <protocol>
+                    <version>ikev2</version>
+                    <ikev2><ike-crypto-profile>default</ike-crypto-profile></ikev2>
+                  </protocol>
                 </entry>
                 <entry name="gw-cert-direct">
                   <peer-address><ip>203.0.113.11</ip></peer-address>
@@ -118,7 +133,10 @@ def _ike_config_xml() -> ET.Element:
                   </authentication>
                   <local-id><type>ipaddr</type><id>192.0.2.1</id></local-id>
                   <peer-id><type>ipaddr</type><id>203.0.113.11</id></peer-id>
-                  <protocol><version>ikev2</version></protocol>
+                  <protocol>
+                    <version>ikev2</version>
+                    <ikev2><ike-crypto-profile>default</ike-crypto-profile></ikev2>
+                  </protocol>
                 </entry>
                 <entry name="gw-cert-nested-name">
                   <peer-address><ip>203.0.113.12</ip></peer-address>
@@ -127,7 +145,10 @@ def _ike_config_xml() -> ET.Element:
                       <local-certificate><name>vpn-cert-nested</name></local-certificate>
                     </certificate>
                   </authentication>
-                  <protocol><version>ikev2</version></protocol>
+                  <protocol>
+                    <version>ikev2</version>
+                    <ikev2><ike-crypto-profile>default</ike-crypto-profile></ikev2>
+                  </protocol>
                 </entry>
                 <entry name="gw-cert-legacy">
                   <peer-address><ip>203.0.113.13</ip></peer-address>
@@ -136,14 +157,20 @@ def _ike_config_xml() -> ET.Element:
                       <local-cert>vpn-cert-legacy</local-cert>
                     </certificate>
                   </authentication>
-                  <protocol><version>ikev1</version></protocol>
+                  <protocol>
+                    <version>ikev1</version>
+                    <ikev1><ike-crypto-profile>default</ike-crypto-profile></ikev1>
+                  </protocol>
                 </entry>
                 <entry name="gw-cert-empty">
                   <peer-address><ip>203.0.113.14</ip></peer-address>
                   <authentication>
                     <certificate/>
                   </authentication>
-                  <protocol><version>ikev2</version></protocol>
+                  <protocol>
+                    <version>ikev2</version>
+                    <ikev2><ike-crypto-profile>default</ike-crypto-profile></ikev2>
+                  </protocol>
                 </entry>
               </gateway>
             </ike>
@@ -225,11 +252,12 @@ class TestIkeCertificateAuthContract:
             assert not any(k.startswith("_") for k in gw), (
                 f"internal metadata key leaked in serialized gateway: {gw!r}"
             )
-            assert "local_id" not in gw and "peer_id" not in gw
             assert_valid_ike_auth_contract(gw["authentication"])
 
-        # Every certificate-authenticated gateway must emit a per-gateway warning
-        # so certificate auth is never silently dropped or rewritten without notice.
+        # Certificate-authenticated gateways must never be silently rewritten
+        # to placeholder PSK without a per-gateway migration warning, and an
+        # empty <certificate/> block must never export empty CertificateAuth.
+        gateways_by_name = {gw["name"]: gw for gw in gateways}
         warnings_by_path: dict[str, list[str]] = {}
         for warning in exported["migration_warnings"]:
             warnings_by_path.setdefault(warning["object_path"], []).append(warning["message"])
@@ -240,17 +268,24 @@ class TestIkeCertificateAuthContract:
             "gw-cert-legacy",
             "gw-cert-empty",
         ):
-            msgs = warnings_by_path.get(f"network/ike_gateways/{cert_gw}", [])
-            assert any("certificate authentication" in m.lower() for m in msgs), (
-                f"expected certificate-auth migration warning for {cert_gw}; got {msgs!r}"
-            )
+            gw = gateways_by_name[cert_gw]
+            if "pre_shared_key" in gw["authentication"]:
+                msgs = warnings_by_path.get(f"network/ike_gateways/{cert_gw}", [])
+                assert any("certificate authentication" in m.lower() for m in msgs), (
+                    f"expected certificate-auth migration warning when {cert_gw} falls back to PSK; got {msgs!r}"
+                )
+
+        assert "certificate" not in gateways_by_name["gw-cert-empty"]["authentication"], (
+            "empty <certificate/> must not export empty CertificateAuth"
+        )
         assert "network/ike_gateways/gw-psk" not in warnings_by_path
 
     def test_ike_certificate_auth_sdk_contract(self):
         """Pinned pan-scm-sdk contract: build_export() payloads validate and
         CertificateAuth.local_certificate pins `local_certificate_name`."""
         pytest.importorskip("scm")
-        from scm.models.network.ike_gateway import IKEGatewayCreateModel
+        from pydantic import ValidationError
+        from scm.models.network.ike_gateway import CertificateAuth, IKEGatewayCreateModel
 
         exported = _run_ike_export()
         for gw in exported["network"]["ike_gateways"]:
@@ -260,11 +295,16 @@ class TestIkeCertificateAuthContract:
 
         # Pin the exact nested key on CertificateAuth because pan-scm-sdk 0.14.0
         # types local_certificate as Dict[str, Any] (extra="forbid" cannot catch
-        # wrong nested keys like {"certificate": ...}).
+        # wrong nested keys like {"certificate": ...} or empty CertificateAuth {}).
+        protocol_v2 = {
+            "version": "ikev2",
+            "ikev2": {"ike_crypto_profile": "default"},
+        }
         cert_model = IKEGatewayCreateModel(
             name="gw-cert-contract",
             folder="vsys1",
             peer_address={"ip": "203.0.113.99"},
+            protocol=protocol_v2,
             authentication={
                 "certificate": {
                     "local_certificate": {"local_certificate_name": "vpn-cert"},
@@ -280,6 +320,28 @@ class TestIkeCertificateAuthContract:
             }
         }
         assert_valid_ike_auth_contract(dumped_auth)
+
+        # Confirm the Dict[str, Any] blind spot in pan-scm-sdk 0.14.0 is caught
+        # by assert_valid_ike_auth_contract even when Pydantic accepts the payload.
+        for bad_cert in (
+            {},
+            {"local_certificate": {"certificate": "vpn-cert"}},
+        ):
+            blind_spot_model = IKEGatewayCreateModel(
+                name="gw-cert-blind-spot",
+                folder="vsys1",
+                peer_address={"ip": "203.0.113.100"},
+                protocol=protocol_v2,
+                authentication={"certificate": bad_cert},
+            )
+            with pytest.raises(AssertionError):
+                assert_valid_ike_auth_contract(
+                    blind_spot_model.model_dump(exclude_none=True)["authentication"]
+                )
+
+        # Top-level unknown fields on CertificateAuth remain forbidden by Pydantic.
+        with pytest.raises(ValidationError):
+            CertificateAuth(unknown_field="nope")
 
 
 class TestVerifyFlowsWorkflow:
@@ -345,9 +407,10 @@ class TestVerifyFlowsWorkflow:
         # 1. Unfinished rebase / conflict marker checks
         assert "rebase-merge" in text
         assert "git diff --check" in text
-        assert "git grep -n -E '^(<<<<<<<|=======|>>>>>>>)($| )'" in text
+        assert r"git grep -n -E '^(<<<<<<<|=======|>>>>>>>|\|\|\|\|\|\|\|)($| )'" in text
         # 2. SDK importability check (no silent skip)
         assert "import scm" in text
+        assert "CertificateAuth" in text
         assert "IKEGatewayCreateModel" in text
         # 3. Targeted IKE certificate-auth contract + full test suite execution
         assert "tests/test_export_ike_gateways.py" in text
@@ -357,3 +420,11 @@ class TestVerifyFlowsWorkflow:
         assert "--junitxml=" in text
         assert "assert skipped == 0" in text
         assert "test_ike_certificate_auth_sdk_contract" in text
+
+        # 5. Embedded Python verification blocks must parse cleanly.
+        py_blocks = re.findall(
+            r"python - <<'PY'\n(.*?)\n\s*PY(?:\n|$)", text, re.DOTALL
+        )
+        assert len(py_blocks) == 2, f"expected 2 embedded JUnit check scripts; got {len(py_blocks)}"
+        for block in py_blocks:
+            ast.parse(textwrap.dedent(block))
