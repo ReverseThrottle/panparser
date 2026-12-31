@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import os
+import stat
 import sys
 import xml.etree.ElementTree as ET
 from xml.etree.ElementTree import Element
+from xml.parsers import expat
 
 from rich.console import Console
 from rich.markup import escape
@@ -167,11 +169,96 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def load_config(path: str) -> Element:
+# Maximum XML config size accepted by load_config (100 MiB). Bounds memory
+# and CPU on attacker-supplied or non-regular files (e.g. /dev/zero, FIFOs)
+# while accommodating large Panorama 'show config all' exports.
+MAX_CONFIG_BYTES = 100 * 1024 * 1024
+_XML_READ_CHUNK_BYTES = 64 * 1024
+
+
+class _ConfigTooLargeError(Exception):
+    """Raised when a config file or stream exceeds MAX_CONFIG_BYTES."""
+
+
+def _parse_xml_hardened(fh, *, max_bytes: int) -> Element:
+    """Stream-parse XML from *fh* with DTD/entity expansion disabled and a byte cap.
+
+    Uses stdlib ``xml.parsers.expat`` feeding ``xml.etree.ElementTree.TreeBuilder``
+    directly so DTDs, internal/external entity declarations, and notations are
+    rejected before any expansion can occur, without external dependencies.
+    """
+    st = os.fstat(fh.fileno())
+    if stat.S_ISREG(st.st_mode) and st.st_size > max_bytes:
+        raise _ConfigTooLargeError
+
+    target = ET.TreeBuilder()
+    parser = expat.ParserCreate(None, "}")
+    parser.buffer_text = True
+
+    def _reject(msg: str):
+        def _handler(*_args):
+            raise ET.ParseError(msg)
+        return _handler
+
+    parser.StartDoctypeDeclHandler = _reject("XML DOCTYPE declarations are not allowed")
+    parser.EntityDeclHandler = _reject("XML entity declarations are not allowed")
+    parser.UnparsedEntityDeclHandler = _reject("XML unparsed entity declarations are not allowed")
+    parser.ExternalEntityRefHandler = _reject("XML external entity references are not allowed")
+    parser.NotationDeclHandler = _reject("XML notation declarations are not allowed")
+
+    def _start(tag: str, attrs: dict[str, str]) -> None:
+        if "}" in tag:
+            tag = "{" + tag
+        if attrs and any("}" in k for k in attrs):
+            attrs = {("{" + k if "}" in k else k): v for k, v in attrs.items()}
+        target.start(tag, attrs)
+
+    def _end(tag: str) -> None:
+        if "}" in tag:
+            tag = "{" + tag
+        target.end(tag)
+
+    parser.StartElementHandler = _start
+    parser.EndElementHandler = _end
+    parser.CharacterDataHandler = target.data
+
+    total_read = 0
     try:
-        tree = ET.parse(path)
+        while True:
+            remaining = max_bytes - total_read
+            chunk = fh.read(min(_XML_READ_CHUNK_BYTES, remaining + 1))
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > max_bytes:
+                raise _ConfigTooLargeError
+            parser.Parse(chunk, False)
+        parser.Parse(b"", True)
+    except expat.ExpatError as e:
+        err = ET.ParseError(e)
+        err.code = e.code
+        err.position = (e.lineno, e.offset)
+        raise err from None
+
+    root = target.close()
+    if root is None:
+        raise ET.ParseError("no element found")
+    return root
+
+
+def load_config(path: str) -> Element:
+    limit = MAX_CONFIG_BYTES
+    try:
+        with open(path, "rb") as fh:
+            return _parse_xml_hardened(fh, max_bytes=limit)
     except FileNotFoundError:
         print(f"Error: file not found: {path}", file=sys.stderr)
+        sys.exit(1)
+    except _ConfigTooLargeError:
+        print(
+            f"Error: config file exceeds maximum size ({limit} bytes): {path}",
+            file=sys.stderr,
+        )
         sys.exit(1)
     except OSError as e:
         # Directory, permission denied, etc. — same clean boundary error as
@@ -181,7 +268,6 @@ def load_config(path: str) -> Element:
     except ET.ParseError as e:
         print(f"Error: XML parse error: {e}", file=sys.stderr)
         sys.exit(1)
-    return tree.getroot()
 
 
 class VsysNotFoundError(Exception):
