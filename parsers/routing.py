@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 from xml.etree.ElementTree import Element
 from rich.markup import escape
 from rich.table import Table
@@ -77,11 +78,18 @@ def _extract_nexthop(route: Element) -> tuple[str, str]:
     return "", route.findtext("interface") or ""
 
 
+_IP_SORT_RE = re.compile(
+    r"([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})"
+    r"(?:/([0-9]{1,2})(?![0-9]))?(?![0-9/.])"
+)
+_IP_SORT_FALLBACK = (999, 999, 999, 999, 999)
+
+
 def _ip_sort_key(cidr: str):
-    import re
-    m = re.match(r"(\d+)\.(\d+)\.(\d+)\.(\d+)(?:/(\d+))?", cidr)
+    m = _IP_SORT_RE.match(cidr)
     if m:
         a, b, c, d = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
-        prefix = int(m.group(5)) if m.group(5) else 32
-        return (a, b, c, d, prefix)
-    return (999, 999, 999, 999, 999)
+        prefix = int(m.group(5)) if m.group(5) is not None else 32
+        if a <= 255 and b <= 255 and c <= 255 and d <= 255 and prefix <= 32:
+            return (a, b, c, d, prefix)
+    return _IP_SORT_FALLBACK
