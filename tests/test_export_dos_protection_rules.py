@@ -3,12 +3,19 @@
 Covers zone/source/destination/service members, action one-of mapping,
 aggregate vs classified protection (profiles + rate thresholds), disabled
 flag, log-setting/schedule/tags, and the non-rulebase fallback container.
+
+Also covers both-mode rules (card 766643bb): SCM models DoS rule protection
+as oneOf aggregate|classified, so a rule defining both modes keeps aggregate
+(pre-existing precedence) and must surface the dropped classified content as
+a migration note — build_export() must collect it into migration_warnings.
 """
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
 from export.objects import export_dos_protection_rules
+from export.writer import build_export
+from export_fixtures import vsys_root
 
 
 def _vsys(xml_str: str):
@@ -155,3 +162,136 @@ class TestExportDosProtectionRules:
         xml = _rules('<entry name="z-dos"/><entry name="a-dos"/>')
         out = export_dos_protection_rules(_vsys(xml))
         assert [r["name"] for r in out] == ["z-dos", "a-dos"]
+
+
+class TestBothProtectionModes:
+    """A rule carrying both <aggregate> and <classified> (card 766643bb).
+
+    SCM's DoS rule API models protection as oneOf aggregate|classified, so
+    only one mode can survive the export. Documented precedence: aggregate
+    (the pre-existing behavior). The dropped classified content must be
+    recorded as a _migration_notes entry, never silently lost.
+    """
+
+    BOTH_MODES_XML = """
+    <entry name="dos-both">
+      <from><zone><member>untrust</member></zone></from>
+      <to><zone><member>trust</member></zone></to>
+      <protection>
+        <classified>
+          <classification-criteria>
+            <address>source-ip-only</address>
+          </classification-criteria>
+          <profile>SeagrantDDoS</profile>
+        </classified>
+        <aggregate>
+          <profile>UA_2018</profile>
+        </aggregate>
+      </protection>
+      <action><protect/></action>
+      <disabled>yes</disabled>
+    </entry>
+    """
+
+    def test_both_modes_keep_aggregate_protection(self):
+        # oneOf-valid: exactly one protection mode in the export.
+        out = export_dos_protection_rules(_vsys(_rules(self.BOTH_MODES_XML)))
+        assert out[0]["protection"] == {"aggregate": {"profile": "UA_2018"}}
+
+    def test_both_modes_note_names_dropped_classified(self):
+        out = export_dos_protection_rules(_vsys(_rules(self.BOTH_MODES_XML)))
+        notes = out[0]["_migration_notes"]
+        assert len(notes) == 1
+        note = notes[0]
+        assert "classified" in note
+        assert "SeagrantDDoS" in note
+        assert "source-ip-only" in note
+        assert "Recreate" in note
+
+    def test_both_modes_note_pins_full_message(self):
+        out = export_dos_protection_rules(_vsys(_rules(self.BOTH_MODES_XML)))
+        assert out[0]["_migration_notes"] == [
+            "SCM DoS rules carry one protection mode (aggregate OR "
+            "classified, oneOf); this rule defines both. Keeping "
+            "'aggregate'; dropped 'classified': profile 'SeagrantDDoS', "
+            "classification-criteria address 'source-ip-only'. Recreate "
+            "the classified settings manually in SCM."
+        ]
+
+    def test_both_modes_note_includes_rates(self):
+        xml = _rules("""
+        <entry name="dos-both-rates">
+          <protection>
+            <classified>
+              <profile>cls-rates</profile>
+              <alarm-rate>100</alarm-rate>
+              <activate-rate>200</activate-rate>
+              <maximal-rate>300</maximal-rate>
+            </classified>
+            <aggregate><profile>agg-rates</profile></aggregate>
+          </protection>
+        </entry>
+        """)
+        rule = export_dos_protection_rules(_vsys(xml))[0]
+        assert rule["protection"] == {"aggregate": {"profile": "agg-rates"}}
+        note = rule["_migration_notes"][0]
+        assert "cls-rates" in note
+        assert "alarm-rate 100" in note
+        assert "activate-rate 200" in note
+        assert "maximal-rate 300" in note
+
+    def test_single_mode_rules_have_no_notes(self):
+        aggregate_only = _rules(
+            '<entry name="a"><protection>'
+            '<aggregate><profile>p</profile></aggregate>'
+            '</protection></entry>')
+        classified_only = _rules(
+            '<entry name="c"><protection>'
+            '<classified><profile>p</profile></classified>'
+            '</protection></entry>')
+        for entry_xml in (aggregate_only, classified_only):
+            rule = export_dos_protection_rules(_vsys(entry_xml))[0]
+            assert "_migration_notes" not in rule
+
+
+class TestBuildExportWarning:
+    """build_export() must surface DoS rule notes in migration_warnings."""
+
+    def _export(self, rules_inner: str) -> dict:
+        root = ET.fromstring("<config version='11.1.0'/>")
+        return build_export(
+            root,
+            vsys_root(_rules(rules_inner)),
+            None,
+            None,
+            "dos-both.xml",
+            "vsys1",
+        )
+
+    def test_warning_appears_with_rule_object_path(self):
+        data = self._export(
+            '<entry name="ProtectSeaGrant"><protection>'
+            '<classified>'
+            '<classification-criteria>'
+            '<address>source-ip-only</address>'
+            '</classification-criteria>'
+            '<profile>SeagrantDDoS</profile>'
+            '</classified>'
+            '<aggregate><profile>UA_2018</profile></aggregate>'
+            '</protection></entry>')
+        warnings = [w for w in data["migration_warnings"]
+                    if w["object_path"]
+                    == "policy/dos_protection_rules/ProtectSeaGrant"]
+        assert len(warnings) == 1
+        assert warnings[0]["severity"] == "warn"
+        assert "SeagrantDDoS" in warnings[0]["message"]
+        assert "classified" in warnings[0]["message"]
+
+    def test_single_mode_rule_produces_no_dos_warning(self):
+        data = self._export(
+            '<entry name="dos-ag"><protection>'
+            '<aggregate><profile>UA_2018</profile></aggregate>'
+            '</protection></entry>')
+        warnings = [w for w in data["migration_warnings"]
+                    if w["object_path"].startswith("policy/dos_protection_rules/")]
+        assert warnings == []
