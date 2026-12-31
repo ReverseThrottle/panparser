@@ -897,21 +897,15 @@ def build_export(
 
     # Migration warnings for VPN/interface known limitations
     if ike_gateways:
-        warnings.append({
-            "severity": "warn",
-            "object_path": "network/ike_gateways",
-            "message": (
-                f"{len(ike_gateways)} IKE gateway(s) exported with placeholder PSK "
-                "('MIGRATION-PLACEHOLDER-PSK'). Update each gateway's pre-shared key "
-                "in SCM after migration."
-            ),
-        })
+        per_gw_warnings: list[dict] = []
+        cert_auth_count = 0
         for gw in ike_gateways:
             local_ip    = gw.pop("_local_ip", "")
             local_iface = gw.pop("_local_iface", "")
+            cert_auth   = gw.pop("_cert_auth", False)
             if local_ip or local_iface:
                 binding = local_iface or local_ip
-                warnings.append({
+                per_gw_warnings.append({
                     "severity": "warn",
                     "object_path": f"network/ike_gateways/{gw['name']}",
                     "message": (
@@ -920,6 +914,38 @@ def build_export(
                         "skipped. Configure the local address binding in SCM after migration."
                     ),
                 })
+            if cert_auth:
+                cert_auth_count += 1
+                per_gw_warnings.append({
+                    "severity": "warn",
+                    "object_path": f"network/ike_gateways/{gw['name']}",
+                    "message": (
+                        f"IKE gateway '{gw['name']}' uses certificate authentication "
+                        "in PAN-OS, but was exported with placeholder PSK "
+                        "('MIGRATION-PLACEHOLDER-PSK'). Reconfigure this gateway with "
+                        "its certificate authentication in SCM after migration."
+                    ),
+                })
+        if cert_auth_count:
+            agg_msg = (
+                f"{len(ike_gateways)} IKE gateway(s) exported with placeholder PSK "
+                f"('MIGRATION-PLACEHOLDER-PSK'), including {cert_auth_count} gateway(s) "
+                "that used certificate authentication in PAN-OS. Reconfigure each "
+                "gateway's authentication (pre-shared key or certificate) in SCM after "
+                "migration."
+            )
+        else:
+            agg_msg = (
+                f"{len(ike_gateways)} IKE gateway(s) exported with placeholder PSK "
+                "('MIGRATION-PLACEHOLDER-PSK'). Reconfigure each gateway's "
+                "authentication (pre-shared key or certificate) in SCM after migration."
+            )
+        warnings.append({
+            "severity": "warn",
+            "object_path": "network/ike_gateways",
+            "message": agg_msg,
+        })
+        warnings.extend(per_gw_warnings)
     total_ifaces = (
         len(loopback_interfaces) + len(tunnel_interfaces) + len(vlan_interfaces)
         + len(ethernet_parents) + len(ethernet_subinterfaces)

@@ -216,6 +216,8 @@ class TestBuildExportDeviceHaPositive:
         aggregate = _warnings_at(data, "network/ike_gateways")[0]["message"]
         assert "2 IKE gateway(s)" in aggregate
         assert "MIGRATION-PLACEHOLDER-PSK" in aggregate
+        assert "Update each gateway's pre-shared key" not in aggregate
+        assert "Reconfigure each gateway's authentication" in aggregate
         per_gw = {w["object_path"]: w["message"] for w in _ike_gateway_warnings(data)}
         assert set(per_gw) == {
             "network/ike_gateways/ike-gw-1",
@@ -288,6 +290,104 @@ class TestBuildExportDeviceHaNegative:
         assert _ike_gateway_warnings(data) == []
         assert "_local_ip" not in json.dumps(data)
         assert "_local_iface" not in json.dumps(data)
+
+
+# ── certificate-authenticated IKE gateways ────────────────────────────────────
+
+class TestBuildExportIkeCertAuthWarnings:
+    def test_cert_gateway_warns_and_psk_gateway_does_not(self):
+        network_xml = """
+        <ike>
+          <gateway>
+            <entry name="ike-gw-psk">
+              <peer-address><ip>203.0.113.1</ip></peer-address>
+              <authentication>
+                <pre-shared-key><key>-AQ==placeholder</key></pre-shared-key>
+              </authentication>
+              <protocol><version>ikev2</version></protocol>
+            </entry>
+            <entry name="ike-gw-cert">
+              <peer-address><ip>203.0.113.2</ip></peer-address>
+              <authentication>
+                <certificate><local-certificate>vpn-cert</local-certificate></certificate>
+              </authentication>
+              <protocol><version>ikev1</version></protocol>
+            </entry>
+          </gateway>
+        </ike>
+        """
+        data = _export(network_xml=network_xml)
+
+        # Export shape stays normalized to placeholder PSK with no internal keys leaked.
+        gateways = data["network"]["ike_gateways"]
+        assert [gw["name"] for gw in gateways] == ["ike-gw-psk", "ike-gw-cert"]
+        for gw in gateways:
+            assert gw["authentication"] == {
+                "pre_shared_key": {"key": "MIGRATION-PLACEHOLDER-PSK"}
+            }
+            assert not any(k.startswith("_") for k in gw)
+        assert "_cert_auth" not in json.dumps(data)
+
+        # Aggregate warning does not instruct updating pre-shared keys for cert gateways.
+        agg_warnings = _warnings_at(data, "network/ike_gateways")
+        assert len(agg_warnings) == 1
+        agg_msg = agg_warnings[0]["message"]
+        assert "2 IKE gateway(s)" in agg_msg
+        assert "MIGRATION-PLACEHOLDER-PSK" in agg_msg
+        assert "Update each gateway's pre-shared key" not in agg_msg
+        assert "1 gateway(s) that used certificate authentication" in agg_msg
+
+        # Per-gateway warning fires for the cert gateway and NOT for the PSK gateway.
+        cert_warnings = _warnings_at(data, "network/ike_gateways/ike-gw-cert")
+        assert len(cert_warnings) == 1
+        assert cert_warnings[0]["severity"] == "warn"
+        msg = cert_warnings[0]["message"]
+        assert "ike-gw-cert" in msg
+        assert "certificate authentication" in msg.lower()
+        assert "MIGRATION-PLACEHOLDER-PSK" in msg
+        assert "reconfigure" in msg.lower()
+        assert "SCM" in msg
+
+        assert _warnings_at(data, "network/ike_gateways/ike-gw-psk") == []
+
+    def test_cert_gateway_with_local_address_emits_both_per_gateway_warnings(self):
+        network_xml = """
+        <ike>
+          <gateway>
+            <entry name="ike-gw-cert">
+              <peer-address><ip>203.0.113.2</ip></peer-address>
+              <local-address><ip>10.1.1.1</ip></local-address>
+              <authentication>
+                <certificate><local-certificate>vpn-cert</local-certificate></certificate>
+              </authentication>
+              <protocol><version>ikev1</version></protocol>
+            </entry>
+          </gateway>
+        </ike>
+        """
+        data = _export(network_xml=network_xml)
+        per_gw = _warnings_at(data, "network/ike_gateways/ike-gw-cert")
+        assert len(per_gw) == 2
+        messages = [w["message"] for w in per_gw]
+        assert any("local-address binding" in m and "(10.1.1.1)" in m for m in messages)
+        assert any("certificate authentication" in m.lower() for m in messages)
+        assert not any(k.startswith("_") for k in data["network"]["ike_gateways"][0])
+
+    def test_empty_certificate_element_triggers_cert_warning(self):
+        network_xml = """
+        <ike>
+          <gateway>
+            <entry name="ike-gw-empty-cert">
+              <peer-address><ip>203.0.113.3</ip></peer-address>
+              <authentication><certificate/></authentication>
+            </entry>
+          </gateway>
+        </ike>
+        """
+        data = _export(network_xml=network_xml)
+        cert_warnings = _warnings_at(data, "network/ike_gateways/ike-gw-empty-cert")
+        assert len(cert_warnings) == 1
+        assert "certificate authentication" in cert_warnings[0]["message"].lower()
 
 
 # ── opportunistic: write_export() console summary for the new keys ────────────

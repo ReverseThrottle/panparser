@@ -706,8 +706,11 @@ def export_ipsec_crypto_profiles(network_root: Element | None) -> list[dict]:
 def export_ike_gateways(network_root: Element | None) -> list[dict]:
     """PSK keys are encrypted in PAN-OS XML — replaced with a placeholder.
 
-    Admin must update each IKE gateway's PSK (or certificate) after migration.
-    Local-address bindings are captured as _local_ip/_local_iface metadata keys
+    Every gateway (PSK- or certificate-authenticated) is exported with the
+    placeholder-PSK authentication shape; admin must reconfigure each IKE
+    gateway's real authentication (PSK or certificate) in SCM after migration.
+    Local-address bindings (_local_ip/_local_iface) and certificate-auth
+    detection (_cert_auth) are captured as underscore-prefixed metadata keys
     so writer.py can emit per-gateway warnings; writer.py pops them before
     serializing the list to JSON.
     """
@@ -771,13 +774,16 @@ def export_ike_gateways(network_root: Element | None) -> list[dict]:
             if pc_d:
                 d["protocol_common"] = pc_d
 
-        # Capture local-address binding as writer metadata (underscore-prefixed).
-        # These keys are stripped in writer.py before the list is serialized to JSON.
+        # Capture local-address binding and certificate auth as writer metadata
+        # (underscore-prefixed). These keys are stripped in writer.py before
+        # the list is serialized to JSON.
         local_ip    = entry.findtext("local-address/ip") or ""
         local_iface = entry.findtext("local-address/interface") or ""
         if local_ip or local_iface:
             d["_local_ip"]    = local_ip
             d["_local_iface"] = local_iface
+        if entry.find("authentication/certificate") is not None:
+            d["_cert_auth"] = True
 
         out.append(d)
     return out

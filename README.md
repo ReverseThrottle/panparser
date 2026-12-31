@@ -291,10 +291,13 @@ These limitations are inherent to the PAN-OS → SCM migration path.
 
 ### IKE Gateway Pre-Shared Keys
 
-PAN-OS encrypts PSKs in the XML config — they cannot be recovered. Every IKE gateway using
-pre-shared key authentication is exported with the placeholder `MIGRATION-PLACEHOLDER-PSK`.
-The gateway pushes successfully but the tunnel will not come up until the real PSK is set manually
-in SCM after migration. Gateways using certificate authentication are not affected.
+PAN-OS encrypts PSKs in the XML config — they cannot be recovered. Every IKE gateway
+(whether pre-shared-key or certificate-authenticated in PAN-OS) is exported with the
+placeholder-PSK authentication shape (`MIGRATION-PLACEHOLDER-PSK`). The gateway pushes
+successfully, but the tunnel will not come up until its real authentication (pre-shared key
+or certificate) is reconfigured manually in SCM after migration. Certificate-authenticated
+gateways also emit a per-gateway `network/ike_gateways/<name>` migration warning noting
+that certificate authentication must be reconfigured in SCM.
 
 ### DoS Profile Flood Rates for Disabled Protocols
 
