@@ -739,6 +739,9 @@ def export_ike_gateways(network_root: Element | None) -> list[dict]:
             nat_trav = pc.find("nat-traversal")
             if nat_trav is not None:
                 pc_d["nat_traversal"] = {"enable": nat_trav.findtext("enable") == "yes"}
+            passive = pc.findtext("passive-mode")
+            if passive is not None:
+                pc_d["passive_mode"] = passive.strip().lower() == "yes"
             frag = pc.find("fragmentation")
             if frag is not None:
                 pc_d["fragmentation"] = {"enable": frag.findtext("enable") == "yes"}

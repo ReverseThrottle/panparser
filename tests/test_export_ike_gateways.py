@@ -181,6 +181,121 @@ class TestExportIkeGateways:
         gw = export_ike_gateways(_net(xml))[0]
         assert "protocol_common" not in gw
 
+    def test_protocol_common_passive_mode_yes(self):
+        xml = _gateways("""
+        <entry name="gw-passive-yes">
+          <peer-address><ip>203.0.113.20</ip></peer-address>
+          <protocol-common>
+            <nat-traversal><enable>no</enable></nat-traversal>
+            <fragmentation><enable>no</enable></fragmentation>
+            <passive-mode>yes</passive-mode>
+          </protocol-common>
+        </entry>
+        """)
+        gw = export_ike_gateways(_net(xml))[0]
+        assert gw["protocol_common"] == {
+            "nat_traversal": {"enable": False},
+            "fragmentation": {"enable": False},
+            "passive_mode": True,
+        }
+
+    def test_protocol_common_passive_mode_no(self):
+        xml = _gateways("""
+        <entry name="gw-passive-no">
+          <peer-address><ip>203.0.113.21</ip></peer-address>
+          <protocol-common>
+            <nat-traversal><enable>yes</enable></nat-traversal>
+            <fragmentation><enable>no</enable></fragmentation>
+            <passive-mode>no</passive-mode>
+          </protocol-common>
+        </entry>
+        """)
+        gw = export_ike_gateways(_net(xml))[0]
+        assert gw["protocol_common"] == {
+            "nat_traversal": {"enable": True},
+            "fragmentation": {"enable": False},
+            "passive_mode": False,
+        }
+
+    def test_protocol_common_passive_mode_absent_omits_key(self):
+        xml = _gateways("""
+        <entry name="gw-passive-absent">
+          <peer-address><ip>203.0.113.22</ip></peer-address>
+          <protocol-common>
+            <nat-traversal><enable>yes</enable></nat-traversal>
+          </protocol-common>
+        </entry>
+        """)
+        gw = export_ike_gateways(_net(xml))[0]
+        assert gw["protocol_common"] == {"nat_traversal": {"enable": True}}
+        assert "passive_mode" not in gw["protocol_common"]
+
+    def test_protocol_common_passive_mode_sole_child(self):
+        xml = _gateways("""
+        <entry name="gw-sole-yes">
+          <protocol-common><passive-mode>yes</passive-mode></protocol-common>
+        </entry>
+        <entry name="gw-sole-no">
+          <protocol-common><passive-mode>no</passive-mode></protocol-common>
+        </entry>
+        """)
+        out = export_ike_gateways(_net(xml))
+        assert out[0]["protocol_common"] == {"passive_mode": True}
+        assert out[1]["protocol_common"] == {"passive_mode": False}
+
+    def test_contract_with_scm_sdk(self):
+        import pytest
+
+        pytest.importorskip("scm")
+        from scm.models.network.ike_gateway import IKEGatewayCreateModel
+
+        xml = _gateways("""
+        <entry name="gw-sdk-yes">
+          <peer-address><ip>203.0.113.30</ip></peer-address>
+          <local-address><interface>ethernet1/1</interface></local-address>
+          <protocol>
+            <version>ikev2</version>
+            <ikev2><ike-crypto-profile>default</ike-crypto-profile></ikev2>
+          </protocol>
+          <protocol-common>
+            <nat-traversal><enable>no</enable></nat-traversal>
+            <fragmentation><enable>no</enable></fragmentation>
+            <passive-mode>yes</passive-mode>
+          </protocol-common>
+        </entry>
+        <entry name="gw-sdk-no">
+          <peer-address><ip>203.0.113.31</ip></peer-address>
+          <protocol>
+            <version>ikev2</version>
+            <ikev2><ike-crypto-profile>default</ike-crypto-profile></ikev2>
+          </protocol>
+          <protocol-common>
+            <passive-mode>no</passive-mode>
+          </protocol-common>
+        </entry>
+        <entry name="gw-sdk-absent">
+          <peer-address><ip>203.0.113.32</ip></peer-address>
+          <protocol>
+            <version>ikev2</version>
+            <ikev2><ike-crypto-profile>default</ike-crypto-profile></ikev2>
+          </protocol>
+          <protocol-common>
+            <nat-traversal><enable>yes</enable></nat-traversal>
+          </protocol-common>
+        </entry>
+        """)
+        out = export_ike_gateways(_net(xml))
+        models = [
+            IKEGatewayCreateModel(
+                folder="vsys1",
+                **{k: v for k, v in gw.items() if not k.startswith("_")},
+            )
+            for gw in out
+        ]
+        assert models[0].protocol_common.passive_mode is True
+        assert models[1].protocol_common.passive_mode is False
+        assert models[2].protocol_common.passive_mode is None
+
     def test_local_address_ip_only(self):
         xml = _gateways("""
         <entry name="gw-ip-only">
