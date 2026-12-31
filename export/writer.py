@@ -388,6 +388,16 @@ def build_export(
     gp_portals         = [] if dg else export_gp_portals(vsys_root)
     security_rules     = [] if dg else export_security_rules(vsys_root)
     nat_rules          = [] if dg else export_nat_rules(vsys_root)
+    # Surface unmapped NAT source-translation fallbacks and pop
+    # _migration_notes so exported rule dicts remain strictly valid for
+    # pan-scm-sdk NatRuleCreateModel (extra="forbid").
+    for rule in nat_rules:
+        for note in rule.pop("_migration_notes", []):
+            warnings.append({
+                "severity": "warn",
+                "object_path": f"policy/nat_rules/{rule['name']}",
+                "message": note,
+            })
     decryption_rules   = [] if dg else export_decryption_rules(vsys_root)
     authentication_rules = [] if dg else export_authentication_rules(vsys_root)
     pbf_rules          = [] if dg else export_pbf_rules(vsys_root)

@@ -466,7 +466,9 @@ def export_security_rules(vsys_root) -> list[dict]:
     return out
 
 
-def _extract_source_translation(rule: Element) -> dict | None:
+def _extract_source_translation(
+    rule: Element, unsupported: list[str] | None = None
+) -> dict | None:
     src_nat = rule.find("source-translation")
     if src_nat is None:
         return None
@@ -488,7 +490,28 @@ def _extract_source_translation(rule: Element) -> dict | None:
     dip = src_nat.find("dynamic-ip")
     if dip is not None:
         translated = get_members(dip, "translated-address/member")
-        return {"dynamic_ip": {"translated_address": translated}}
+        dip_out: dict = {"translated_address": translated}
+        fb = dip.find("fallback")
+        if fb is not None:
+            fb_addrs = get_members(fb, "translated-address/member")
+            if fb_addrs:
+                dip_out["fallback_type"] = "translated_address"
+                dip_out["fallback_address"] = fb_addrs
+            extra_tags = [c.tag for c in fb if c.tag != "translated-address"]
+            if unsupported is not None:
+                if extra_tags:
+                    for tag in extra_tags:
+                        unsupported.append(
+                            f"source-translation/dynamic-ip/fallback/{tag}"
+                        )
+                elif not fb_addrs:
+                    ta = fb.find("translated-address")
+                    if (
+                        (ta is not None and (len(ta) or (ta.text or "").strip()))
+                        or (fb.text or "").strip()
+                    ):
+                        unsupported.append("source-translation/dynamic-ip/fallback")
+        return {"dynamic_ip": dip_out}
     # static-ip
     sip = src_nat.find("static-ip")
     if sip is not None:
@@ -1810,7 +1833,8 @@ def export_nat_rules(vsys_root) -> list[dict]:
         service = rule.findtext("service") or "any"
         desc = rule.findtext("description") or ""
         tags = get_members(rule, "tag/member")
-        src_translation = _extract_source_translation(rule)
+        unsupported: list[str] = []
+        src_translation = _extract_source_translation(rule, unsupported)
         dst_translation = _extract_destination_translation(rule)
 
         d: dict = {
@@ -1834,6 +1858,7 @@ def export_nat_rules(vsys_root) -> list[dict]:
             d["description"] = desc
         if tags:
             d["tag"] = tags
+        _note_unsupported(d, unsupported)
         out.append(d)
     return out
 
