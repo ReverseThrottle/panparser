@@ -3554,6 +3554,12 @@ def export_email_server_profiles(vsys_root, shared_root=None) -> list[dict]:
     return out
 
 
+# pan-scm-sdk AuthenticationProfileCreateModel.multi_factor_auth is an untyped
+# Dict, so the <mfa-enable> key is not enforced by the model. Pin it here so the
+# push side and tests agree. Other <multi-factor-auth> children are unsupported.
+AUTH_PROFILE_MFA_ENABLE_KEY = "mfa_enable"
+
+
 def export_authentication_profiles(vsys_root, shared_root=None) -> list[dict]:
     """Export authentication profiles from authentication-profile (vsys + shared).
 
@@ -3561,9 +3567,26 @@ def export_authentication_profiles(vsys_root, shared_root=None) -> list[dict]:
     entries in both scopes are both kept, like the other shared-merged
     exporters (#122).
 
-    Exports name, allow_list, and method type. LDAP/RADIUS profiles reference
-    server profiles that may not exist in SCM — push will fail gracefully for
-    those and require manual configuration after migration.
+    Exports name, description, allow_list, method type, user_domain, and
+    multi_factor_auth:
+
+    - ``user_domain`` from ``<user-domain>`` when the element has non-empty
+      (stripped) text; omitted when absent/empty.
+    - ``multi_factor_auth`` from ``<multi-factor-auth>``. ``<mfa-enable>yes``
+      maps to ``{AUTH_PROFILE_MFA_ENABLE_KEY: True}`` (``"mfa_enable"``),
+      ``no`` to ``False``; the inner key is omitted when ``mfa-enable`` is
+      absent. The parent key is omitted when that would leave an empty dict.
+      Unmapped ``<multi-factor-auth>`` child tags (anything other than
+      ``mfa-enable``, e.g. ``factors``) are not exported; they produce a
+      ``_migration_notes`` entry naming the profile and the dropped tag
+      (warn-don't-drop, same convention as the other profile exporters).
+      ``build_export()`` surfaces those notes in ``migration_warnings`` and
+      strips ``_migration_notes`` so the dict stays valid for
+      ``AuthenticationProfileCreateModel`` (extra="forbid").
+
+    LDAP/RADIUS profiles reference server profiles that may not exist in SCM
+    — push will fail gracefully for those and require manual configuration
+    after migration.
     """
     _METHOD_MAP = {
         "local-database": "local_database",
@@ -3612,6 +3635,30 @@ def export_authentication_profiles(vsys_root, shared_root=None) -> list[dict]:
             d["allow_list"] = allow_list
         if method:
             d["method"] = method
+        user_domain = (entry.findtext("user-domain") or "").strip()
+        if user_domain:
+            d["user_domain"] = user_domain
+        mfa_el = entry.find("multi-factor-auth")
+        if mfa_el is not None:
+            mfa: dict = {}
+            unsupported: list[str] = []
+            for child in mfa_el:
+                if child.tag == "mfa-enable":
+                    val = (child.text or "").strip().lower()
+                    if val == "yes":
+                        mfa[AUTH_PROFILE_MFA_ENABLE_KEY] = True
+                    elif val == "no":
+                        mfa[AUTH_PROFILE_MFA_ENABLE_KEY] = False
+                else:
+                    unsupported.append(child.tag)
+            if mfa:
+                d["multi_factor_auth"] = mfa
+            if unsupported:
+                d.setdefault("_migration_notes", []).append(
+                    f"authentication profile '{name}' dropped unsupported "
+                    f"multi-factor-auth child tag(s): {', '.join(unsupported)} — "
+                    "no SCM field maps these; recreate manually"
+                )
         out.append(d)
     out.sort(key=lambda x: x["name"].lower())
     return out
