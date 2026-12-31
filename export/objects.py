@@ -4,6 +4,8 @@ Each function returns a list of dicts shaped to match scm-mcp create function pa
 The 'folder' key is intentionally omitted — the migration script supplies it at push time.
 """
 from __future__ import annotations
+from contextlib import contextmanager
+from contextvars import ContextVar
 from xml.etree.ElementTree import Element
 
 from parsers._helpers import (
@@ -12,6 +14,58 @@ from parsers._helpers import (
     get_members,
     find_first,
 )
+
+_PARSE_WARNINGS: ContextVar[list[dict] | None] = ContextVar(
+    "_PARSE_WARNINGS", default=None
+)
+
+
+@contextmanager
+def collect_parse_warnings(warnings: list[dict]):
+    """Collect malformed-value warnings emitted by _parse_int during build_export()."""
+    token = _PARSE_WARNINGS.set(warnings)
+    try:
+        yield
+    finally:
+        _PARSE_WARNINGS.reset(token)
+
+
+def _parse_int(
+    text: str | None,
+    *,
+    object_path: str | None = None,
+    field: str | None = None,
+    default: int | None = None,
+) -> int | None:
+    """Parse an integer XML leaf, skipping or defaulting malformed text.
+
+    When called inside ``collect_parse_warnings`` (used by ``build_export``),
+    non-empty malformed text appends a ``warn`` migration warning identifying
+    the object and field so invalid values are reported instead of aborting
+    the export.
+    """
+    if text is None:
+        return default
+    stripped = text.strip()
+    if not stripped:
+        return default
+    try:
+        return int(stripped)
+    except ValueError:
+        warnings = _PARSE_WARNINGS.get()
+        if warnings is not None and object_path and field:
+            action = (
+                f"using default {default}" if default is not None
+                else "field skipped"
+            )
+            warnings.append({
+                "severity": "warn",
+                "object_path": object_path,
+                "message": (
+                    f"Malformed integer value {stripped!r} for '{field}' ({action})."
+                ),
+            })
+        return default
 
 # ── PAN-OS color token → SCM color name ──────────────────────────────────────
 # SCM valid colors: Azure Blue, Black, Blue, Blue Gray, Blue Violet, Brown,
@@ -566,11 +620,15 @@ def _extract_destination_translation(rule: Element) -> dict | None:
             continue
         d: dict = {}
         addr = dst_nat.findtext("translated-address")
-        port = dst_nat.findtext("translated-port")
+        port = _parse_int(
+            dst_nat.findtext("translated-port"),
+            object_path=f"policy/nat_rules/{rule.get('name', '')}",
+            field=f"{tag}/translated-port",
+        )
         if addr:
             d["translated_address"] = addr
-        if port:
-            d["translated_port"] = int(port)
+        if port is not None:
+            d["translated_port"] = port
         if d:
             return d
     return None
@@ -672,8 +730,14 @@ def export_ike_crypto_profiles(network_root: Element | None) -> list[dict]:
         lt = entry.find("lifetime")
         if lt is not None:
             child = next(iter(lt), None)
-            if child is not None and child.text:
-                d["lifetime"] = {child.tag: int(child.text)}
+            if child is not None:
+                lt_val = _parse_int(
+                    child.text,
+                    object_path=f"network/ike_crypto_profiles/{name}",
+                    field=f"lifetime/{child.tag}",
+                )
+                if lt_val is not None:
+                    d["lifetime"] = {child.tag: lt_val}
         out.append(d)
     return out
 
@@ -721,13 +785,25 @@ def export_ipsec_crypto_profiles(network_root: Element | None) -> list[dict]:
         lt = entry.find("lifetime")
         if lt is not None:
             child = next(iter(lt), None)
-            if child is not None and child.text:
-                d["lifetime"] = {child.tag: int(child.text)}
+            if child is not None:
+                lt_val = _parse_int(
+                    child.text,
+                    object_path=f"network/ipsec_crypto_profiles/{name}",
+                    field=f"lifetime/{child.tag}",
+                )
+                if lt_val is not None:
+                    d["lifetime"] = {child.tag: lt_val}
         ls = entry.find("lifesize")
         if ls is not None:
             child = next(iter(ls), None)
-            if child is not None and child.text and child.text.strip():
-                d["lifesize"] = {child.tag: int(child.text)}
+            if child is not None:
+                ls_val = _parse_int(
+                    child.text,
+                    object_path=f"network/ipsec_crypto_profiles/{name}",
+                    field=f"lifesize/{child.tag}",
+                )
+                if ls_val is not None:
+                    d["lifesize"] = {child.tag: ls_val}
         out.append(d)
     return out
 
@@ -915,12 +991,20 @@ def export_monitor_profiles(network_root: Element | None) -> list[dict]:
     for entry in container.findall("entry"):
         name = entry.get("name", "")
         p: dict = {"name": name}
-        interval = entry.findtext("interval")
-        if interval:
-            p["interval"] = int(interval)
-        threshold = entry.findtext("threshold")
-        if threshold:
-            p["threshold"] = int(threshold)
+        interval = _parse_int(
+            entry.findtext("interval"),
+            object_path=f"network/monitor_profiles/{name}",
+            field="interval",
+        )
+        if interval is not None:
+            p["interval"] = interval
+        threshold = _parse_int(
+            entry.findtext("threshold"),
+            object_path=f"network/monitor_profiles/{name}",
+            field="threshold",
+        )
+        if threshold is not None:
+            p["threshold"] = threshold
         action = entry.findtext("action")
         if action:
             p["action"] = action
@@ -975,9 +1059,13 @@ def export_loopback_interfaces(network_root: Element | None) -> tuple[list[dict]
             comment = entry.findtext("comment")
             if comment:
                 d["comment"] = comment
-            mtu = entry.findtext("mtu")
-            if mtu:
-                d["mtu"] = int(mtu)
+            mtu = _parse_int(
+                entry.findtext("mtu"),
+                object_path=f"network/interfaces/loopback/{name}",
+                field="mtu",
+            )
+            if mtu is not None:
+                d["mtu"] = mtu
             mgmt = entry.findtext("interface-management-profile")
             if mgmt:
                 d["interface_management_profile"] = mgmt
@@ -1088,9 +1176,13 @@ def export_vlan_interfaces(network_root: Element | None) -> tuple[list[dict], li
             comment = entry.findtext("comment")
             if comment:
                 d["comment"] = comment
-            mtu = entry.findtext("mtu")
-            if mtu:
-                d["mtu"] = int(mtu)
+            mtu = _parse_int(
+                entry.findtext("mtu"),
+                object_path=f"network/interfaces/vlan/{name}",
+                field="mtu",
+            )
+            if mtu is not None:
+                d["mtu"] = mtu
             mgmt = entry.findtext("interface-management-profile")
             if mgmt:
                 d["interface_management_profile"] = mgmt
@@ -1171,7 +1263,9 @@ def export_ethernet_interfaces(
             ips = [e.get("name", "") for e in layer3.findall("ip/entry") if e.get("name")]
             if ips:
                 layer3_d["ip"] = [{"name": ip} for ip in ips]
-            dhcp_client = _export_dhcp_client(layer3)
+            dhcp_client = _export_dhcp_client(
+                layer3, object_path=f"network/interfaces/ethernet/{name}"
+            )
             if dhcp_client is not None:
                 layer3_d["dhcp_client"] = dhcp_client
             mgmt_profile = layer3.findtext("interface-management-profile")
@@ -1196,10 +1290,17 @@ def export_ethernet_interfaces(
             notes.extend(pppoe_notes)
 
             for unit in layer3.findall("units/entry"):
-                sub = _export_unit_base(unit, name)
-                mtu = unit.findtext("mtu")
-                if mtu:
-                    sub["mtu"] = int(mtu)
+                sub = _export_unit_base(
+                    unit, name,
+                    object_path_prefix="network/interfaces/ethernet_subinterfaces",
+                )
+                mtu = _parse_int(
+                    unit.findtext("mtu"),
+                    object_path=f"network/interfaces/ethernet_subinterfaces/{sub['name']}",
+                    field="mtu",
+                )
+                if mtu is not None:
+                    sub["mtu"] = mtu
                 mgmt = unit.findtext("interface-management-profile")
                 if mgmt:
                     sub["interface_management_profile"] = mgmt
@@ -1247,36 +1348,57 @@ def export_layer2_subinterfaces(network_root: Element | None, itype: str) -> lis
     """
     if network_root is None:
         return []
+    prefix = (
+        "network/interfaces/ethernet_layer2_subinterfaces"
+        if itype == "ethernet"
+        else "network/interfaces/aggregate_layer2_subinterfaces"
+    )
     subs: list[dict] = []
     for entry in network_root.findall(f"interface/{itype}/entry"):
         layer2 = entry.find("layer2")
         if layer2 is not None and entry.find("layer3") is None:
-            subs.extend(_export_layer2_units(layer2, entry.get("name", "")))
+            subs.extend(
+                _export_layer2_units(layer2, entry.get("name", ""), object_path_prefix=prefix)
+            )
     return subs
 
 
-def _export_layer2_units(layer2: Element, parent_name: str) -> list[dict]:
+def _export_layer2_units(
+    layer2: Element, parent_name: str, *, object_path_prefix: str = "network/interfaces"
+) -> list[dict]:
     """Return L2 sub-interfaces under ``<layer2><units>`` as {name, parent_interface, tag, comment}.
 
     L2 units carry no IP or management profile, so only the VLAN tag and
     comment are exported.
     """
-    return [_export_unit_base(unit, parent_name) for unit in layer2.findall("units/entry")]
+    return [
+        _export_unit_base(unit, parent_name, object_path_prefix=object_path_prefix)
+        for unit in layer2.findall("units/entry")
+    ]
 
 
-def _export_unit_base(unit: Element, parent_name: str) -> dict:
+def _export_unit_base(
+    unit: Element, parent_name: str, *, object_path_prefix: str = "network/interfaces"
+) -> dict:
     """Return the {name, parent_interface, tag, comment} fields shared by L2 and L3 units."""
-    sub: dict = {"name": unit.get("name", ""), "parent_interface": parent_name}
-    tag = unit.findtext("tag")
-    if tag:
-        sub["tag"] = int(tag)
+    unit_name = unit.get("name", "")
+    sub: dict = {"name": unit_name, "parent_interface": parent_name}
+    tag = _parse_int(
+        unit.findtext("tag"),
+        object_path=f"{object_path_prefix}/{unit_name}",
+        field="tag",
+    )
+    if tag is not None:
+        sub["tag"] = tag
     sub_comment = unit.findtext("comment")
     if sub_comment:
         sub["comment"] = sub_comment
     return sub
 
 
-def _export_dhcp_client(layer3: Element) -> dict | None:
+def _export_dhcp_client(
+    layer3: Element, *, object_path: str | None = None
+) -> dict | None:
     """Return the ``dhcp_client`` block for a ``<layer3>`` element, or None.
 
     PAN-OS interfaces configured for DHCP addressing carry a
@@ -1292,9 +1414,13 @@ def _export_dhcp_client(layer3: Element) -> dict | None:
     create_default_route = dhcp_el.findtext("create-default-route")
     if create_default_route is not None:
         dhcp["create_default_route"] = create_default_route == "yes"
-    default_route_metric = dhcp_el.findtext("default-route-metric")
-    if default_route_metric:
-        dhcp["default_route_metric"] = int(default_route_metric)
+    default_route_metric = _parse_int(
+        dhcp_el.findtext("default-route-metric"),
+        object_path=object_path,
+        field="dhcp-client/default-route-metric",
+    )
+    if default_route_metric is not None:
+        dhcp["default_route_metric"] = default_route_metric
     return dhcp
 
 
@@ -1400,9 +1526,13 @@ def _export_pppoe(layer3_el: Element, port_name: str) -> tuple[dict | None, list
             if ip:
                 pppoe["static_address"] = {"ip": ip}
         elif tag == "default-route-metric":
-            metric = (child.text or "").strip()
-            if metric.isdigit():
-                pppoe["default_route_metric"] = int(metric)
+            metric = _parse_int(
+                child.text,
+                object_path=f"network/interfaces/ethernet/{port_name}",
+                field="pppoe/default-route-metric",
+            )
+            if metric is not None:
+                pppoe["default_route_metric"] = metric
         elif tag == "access-concentrator":
             if child.text and child.text.strip():
                 pppoe["access_concentrator"] = child.text.strip()
@@ -1497,7 +1627,9 @@ def export_aggregate_interfaces(
             ips = [e.get("name", "") for e in layer3.findall("ip/entry") if e.get("name")]
             if ips:
                 layer3_d["ip"] = [{"name": ip} for ip in ips]
-            dhcp_client = _export_dhcp_client(layer3)
+            dhcp_client = _export_dhcp_client(
+                layer3, object_path=f"network/interfaces/aggregate/{name}"
+            )
             if dhcp_client is not None:
                 layer3_d["dhcp_client"] = dhcp_client
             mgmt_profile = layer3.findtext("interface-management-profile")
@@ -1519,10 +1651,17 @@ def export_aggregate_interfaces(
             parent["layer3"] = layer3_d
 
             for unit in layer3.findall("units/entry"):
-                sub = _export_unit_base(unit, name)
-                mtu = unit.findtext("mtu")
-                if mtu:
-                    sub["mtu"] = int(mtu)
+                sub = _export_unit_base(
+                    unit, name,
+                    object_path_prefix="network/interfaces/aggregate_subinterfaces",
+                )
+                mtu = _parse_int(
+                    unit.findtext("mtu"),
+                    object_path=f"network/interfaces/aggregate_subinterfaces/{sub['name']}",
+                    field="mtu",
+                )
+                if mtu is not None:
+                    sub["mtu"] = mtu
                 mgmt = unit.findtext("interface-management-profile")
                 if mgmt:
                     sub["interface_management_profile"] = mgmt
@@ -1693,11 +1832,13 @@ def export_authentication_rules(vsys_root, *, rulebase: str | None = None) -> li
             d["description"] = desc
         if log_setting and log_setting != "Panorama":
             d["log_setting"] = log_setting
-        if timeout:
-            try:
-                d["timeout"] = int(timeout)
-            except ValueError:
-                pass
+        parsed_timeout = _parse_int(
+            timeout,
+            object_path=f"policy/authentication_rules/{name}",
+            field="timeout",
+        )
+        if parsed_timeout is not None:
+            d["timeout"] = parsed_timeout
         if rulebase is not None:
             d["rulebase"] = rulebase
         out.append(d)
@@ -1915,15 +2056,6 @@ def _snake_keys(value):
     return value
 
 
-def _parse_int(text: str | None) -> int | None:
-    if text is None:
-        return None
-    try:
-        return int(text)
-    except ValueError:
-        return None
-
-
 # Valid PAN-OS / SCM one-of action child tags per security-profile context.
 _ANTI_SPYWARE_ACTIONS = frozenset({
     "default", "allow", "alert", "drop",
@@ -1940,6 +2072,9 @@ _ZONE_PROTECTION_SCAN_ACTIONS = frozenset({
 def _parse_profile_action(
     action_el: Element | None,
     allowed: frozenset[str] | set[str],
+    *,
+    object_path: str | None = None,
+    field_prefix: str = "action",
 ) -> tuple[dict, str | None]:
     """Parse a PAN-OS one-of action container into the SDK's snake_case shape.
 
@@ -1961,7 +2096,11 @@ def _parse_profile_action(
             track_by = child.findtext("track-by")
             if track_by:
                 block["track_by"] = track_by
-            duration = _parse_int(child.findtext("duration"))
+            duration = _parse_int(
+                child.findtext("duration"),
+                object_path=object_path,
+                field=f"{field_prefix}/block-ip/duration",
+            )
             if duration is not None:
                 block["duration"] = duration
             return {"block_ip": block}, None
@@ -2063,7 +2202,8 @@ def export_anti_spyware_profiles(vsys_root, shared_root=None) -> list[dict]:
     """
     out = []
     for entry, _ in iter_entries(vsys_root, shared_root, "profiles/spyware"):
-        d: dict = {"name": entry.get("name", "")}
+        name = entry.get("name", "")
+        d: dict = {"name": name}
         desc = entry.findtext("description") or ""
         if desc:
             d["description"] = desc
@@ -2081,7 +2221,10 @@ def export_anti_spyware_profiles(vsys_root, shared_root=None) -> list[dict]:
             if pc:
                 rule["packet_capture"] = pc
             action, unknown_action = _parse_profile_action(
-                rule_el.find("action"), _ANTI_SPYWARE_ACTIONS
+                rule_el.find("action"),
+                _ANTI_SPYWARE_ACTIONS,
+                object_path=f"security_profiles/anti_spyware/{name}",
+                field_prefix=f"rules/{rule['name']}/action",
             )
             if action:
                 rule["action"] = action
@@ -2098,7 +2241,10 @@ def export_anti_spyware_profiles(vsys_root, shared_root=None) -> list[dict]:
                 "packet_capture": te.findtext("packet-capture") or "disable",
             }
             action, unknown_action = _parse_profile_action(
-                te.find("action"), _ANTI_SPYWARE_ACTIONS
+                te.find("action"),
+                _ANTI_SPYWARE_ACTIONS,
+                object_path=f"security_profiles/anti_spyware/{name}",
+                field_prefix=f"threat-exception/{t['name']}/action",
             )
             if action:
                 t["action"] = action
@@ -2481,7 +2627,8 @@ def export_dns_security_profiles(vsys_root, shared_root=None) -> list[dict]:
     """
     out = []
     for entry, _ in iter_entries(vsys_root, shared_root, "profiles/dns-security"):
-        d: dict = {"name": entry.get("name", "")}
+        name = entry.get("name", "")
+        d: dict = {"name": name}
         desc = entry.findtext("description") or ""
         if desc:
             d["description"] = desc
@@ -2508,7 +2655,10 @@ def export_dns_security_profiles(vsys_root, shared_root=None) -> list[dict]:
             for l in botnet.findall("lists/entry"):
                 item: dict = {"name": l.get("name", "")}
                 action, unknown_action = _parse_profile_action(
-                    l.find("action"), _DNS_SECURITY_LIST_ACTIONS
+                    l.find("action"),
+                    _DNS_SECURITY_LIST_ACTIONS,
+                    object_path=f"security_profiles/dns_security/{name}",
+                    field_prefix=f"botnet-domains/lists/{item['name']}/action",
                 )
                 if action:
                     item["action"] = action
@@ -2646,7 +2796,8 @@ def export_zone_protection_profiles(network_root) -> list[dict]:
     if container is None:
         return out
     for entry in container.findall("entry"):
-        d: dict = {"name": entry.get("name", "")}
+        name = entry.get("name", "")
+        d: dict = {"name": name}
         desc = entry.findtext("description") or ""
         if desc:
             d["description"] = desc
@@ -2659,7 +2810,13 @@ def export_zone_protection_profiles(network_root) -> list[dict]:
                 proto_el = flood_el.find(proto)
                 if proto_el is None:
                     continue
-                parsed = _snake_keys(_parse_flood_proto(proto_el))
+                parsed = _snake_keys(
+                    _parse_flood_proto(
+                        proto_el,
+                        object_path=f"security_profiles/zone_protection/{name}",
+                        proto_name=proto,
+                    )
+                )
                 # Zone-protection RED has no block duration (that is DoS-only);
                 # the SDK FloodRed model forbids extra keys.
                 parsed.get("red", {}).pop("block", None)
@@ -2678,14 +2835,21 @@ def export_zone_protection_profiles(network_root) -> list[dict]:
         for s in entry.findall("scan/entry"):
             scan: dict = {"name": s.get("name", "")}
             action, unknown_action = _parse_profile_action(
-                s.find("action"), _ZONE_PROTECTION_SCAN_ACTIONS
+                s.find("action"),
+                _ZONE_PROTECTION_SCAN_ACTIONS,
+                object_path=f"security_profiles/zone_protection/{name}",
+                field_prefix=f"scan/{scan['name']}/action",
             )
             if action:
                 scan["action"] = action
             elif unknown_action is not None:
                 unsupported.append(f"scan/{scan['name']}/action ({unknown_action})")
             for key in ("interval", "threshold"):
-                val = _parse_int(s.findtext(key))
+                val = _parse_int(
+                    s.findtext(key),
+                    object_path=f"security_profiles/zone_protection/{name}",
+                    field=f"scan/{scan['name']}/{key}",
+                )
                 if val is not None:
                     scan[key] = val
             scans.append(scan)
@@ -2882,12 +3046,13 @@ def export_dhcp_servers(network_root) -> list[dict]:
             dns_secondary = option.findtext("dns/secondary")
             if dns_secondary:
                 d["dns_secondary"] = dns_secondary
-            lease_timeout = option.findtext("lease/timeout")
+            lease_timeout = _parse_int(
+                option.findtext("lease/timeout"),
+                object_path=f"network/dhcp_servers/{name}",
+                field="option/lease/timeout",
+            )
             if lease_timeout is not None:
-                try:
-                    d["lease_timeout"] = int(lease_timeout)
-                except ValueError:
-                    pass
+                d["lease_timeout"] = lease_timeout
 
         ip_pool = [m.text for m in server.findall("ip-pool/member") if m.text]
         if ip_pool:
@@ -2907,32 +3072,40 @@ def export_dhcp_servers(network_root) -> list[dict]:
     return out
 
 
-def _parse_flood_proto(el: Element) -> dict:
+def _parse_flood_proto(
+    el: Element,
+    *,
+    object_path: str | None = None,
+    proto_name: str | None = None,
+) -> dict:
     """Parse a single flood protocol element (tcp-syn, udp, icmp, icmpv6, other-ip)."""
     out: dict = {}
     enable_text = el.findtext("enable")
     if enable_text is not None:
         out["enable"] = enable_text.lower() == "yes"
+    prefix = f"flood/{proto_name}" if proto_name else "flood"
     for section in ("red", "syn-cookies"):
         sec_el = el.find(section)
         if sec_el is None:
             continue
         sec: dict = {}
         for rate_key in ("alarm-rate", "activate-rate", "maximal-rate"):
-            val = sec_el.findtext(rate_key)
-            if val is not None:
-                try:
-                    sec[rate_key] = int(val)
-                except ValueError:
-                    pass
+            parsed = _parse_int(
+                sec_el.findtext(rate_key),
+                object_path=object_path,
+                field=f"{prefix}/{section}/{rate_key}",
+            )
+            if parsed is not None:
+                sec[rate_key] = parsed
         block_el = sec_el.find("block")
         if block_el is not None:
-            dur = block_el.findtext("duration")
+            dur = _parse_int(
+                block_el.findtext("duration"),
+                object_path=object_path,
+                field=f"{prefix}/{section}/block/duration",
+            )
             if dur is not None:
-                try:
-                    sec["block"] = {"duration": int(dur)}
-                except ValueError:
-                    pass
+                sec["block"] = {"duration": dur}
         if sec:
             out[section] = sec
     return out
@@ -2967,7 +3140,11 @@ def export_dos_protection_profiles(vsys_root, shared_root=None) -> list[dict]:
             for proto in ("tcp-syn", "udp", "icmp", "icmpv6", "other-ip"):
                 proto_el = flood_el.find(proto)
                 if proto_el is not None:
-                    parsed = _parse_flood_proto(proto_el)
+                    parsed = _parse_flood_proto(
+                        proto_el,
+                        object_path=f"security_profiles/dos_protection/{name}",
+                        proto_name=proto,
+                    )
                     if parsed:
                         flood[proto] = parsed
             if flood:
@@ -2982,12 +3159,13 @@ def export_dos_protection_profiles(vsys_root, shared_root=None) -> list[dict]:
                 enabled_text = sessions_el.findtext("enabled")
                 if enabled_text is not None:
                     sessions["enabled"] = enabled_text.lower() == "yes"
-                limit = sessions_el.findtext("max-concurrent-limit")
+                limit = _parse_int(
+                    sessions_el.findtext("max-concurrent-limit"),
+                    object_path=f"security_profiles/dos_protection/{name}",
+                    field="resource/sessions/max-concurrent-limit",
+                )
                 if limit is not None:
-                    try:
-                        sessions["max-concurrent-limit"] = int(limit)
-                    except ValueError:
-                        pass
+                    sessions["max-concurrent-limit"] = limit
                 if sessions:
                     d["resource"] = {"sessions": sessions}
 
@@ -3101,12 +3279,13 @@ def export_dos_protection_rules(vsys_root, *, rulebase: str | None = None) -> li
                 if profile_name:
                     prot["classified"]["profile"] = profile_name
                 for rate_key in ("alarm-rate", "activate-rate", "maximal-rate"):
-                    val = cls_el.findtext(rate_key)
+                    val = _parse_int(
+                        cls_el.findtext(rate_key),
+                        object_path=f"policy/dos_protection_rules/{name}",
+                        field=f"protection/classified/{rate_key}",
+                    )
                     if val is not None:
-                        try:
-                            prot["classified"][rate_key] = int(val)
-                        except ValueError:
-                            pass
+                        prot["classified"][rate_key] = val
                 d["protection"] = prot
 
         log_setting = rule.findtext("log-setting")
@@ -3210,11 +3389,12 @@ def export_custom_applications(
     entries: list[tuple[dict, list[str]]] = []
     for entry, _ in iter_entries(vsys_root, shared_root, "application"):
         name = entry.get("name", "")
-        risk_raw = entry.findtext("risk")
-        try:
-            risk = int(risk_raw) if risk_raw else 1
-        except ValueError:
-            risk = 1
+        risk = _parse_int(
+            entry.findtext("risk"),
+            object_path=f"objects/custom_applications/{name}",
+            field="risk",
+            default=1,
+        )
         d: dict = {
             "name": name,
             "category": entry.findtext("category") or "business-systems",
@@ -3283,10 +3463,13 @@ def export_application_filters(
         risk_strs = get_members(entry, "risk/member")
         risks = []
         for r in risk_strs:
-            try:
-                risks.append(int(r))
-            except ValueError:
-                pass
+            parsed_r = _parse_int(
+                r,
+                object_path=f"objects/application_filters/{name}",
+                field="risk",
+            )
+            if parsed_r is not None:
+                risks.append(parsed_r)
         if categories:
             d["category"] = categories
         if subcategories:
@@ -3499,11 +3682,12 @@ def export_syslog_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         servers = []
         for srv in entry.findall("server/entry"):
             srv_name = srv.get("name", "")
-            port_raw = srv.findtext("port") or "514"
-            try:
-                port = int(port_raw)
-            except ValueError:
-                port = 514
+            port = _parse_int(
+                srv.findtext("port"),
+                object_path=f"objects/syslog_server_profiles/{name}",
+                field=f"server/{srv_name}/port",
+                default=514,
+            )
             servers.append({
                 "name": srv_name,
                 "server": srv.findtext("server") or "",
@@ -3533,11 +3717,12 @@ def export_http_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         servers = []
         for srv in entry.findall("server/entry"):
             srv_name = srv.get("name", "")
-            port_raw = srv.findtext("port") or "443"
-            try:
-                port = int(port_raw)
-            except ValueError:
-                port = 443
+            port = _parse_int(
+                srv.findtext("port"),
+                object_path=f"objects/http_server_profiles/{name}",
+                field=f"server/{srv_name}/port",
+                default=443,
+            )
             servers.append({
                 "name": srv_name,
                 "address": srv.findtext("address") or "",
@@ -3625,13 +3810,15 @@ def export_email_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         name = entry.get("name", "")
         servers = []
         for srv in entry.findall("server/entry"):
-            port_raw = srv.findtext("port") or "25"
-            try:
-                port = int(port_raw)
-            except ValueError:
-                port = 25
+            srv_name = srv.get("name", "")
+            port = _parse_int(
+                srv.findtext("port"),
+                object_path=f"objects/email_server_profiles/{name}",
+                field=f"server/{srv_name}/port",
+                default=25,
+            )
             s: dict = {
-                "name": srv.get("name", ""),
+                "name": srv_name,
                 "gateway": srv.findtext("gateway") or "",
                 "from": srv.findtext("from") or "",
                 "to": srv.findtext("to") or "",
@@ -3787,11 +3974,12 @@ def export_radius_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         servers = []
         for srv in entry.findall("server/entry"):
             srv_name = srv.get("name", "")
-            port_raw = srv.findtext("port") or "1812"
-            try:
-                port = int(port_raw)
-            except ValueError:
-                port = 1812
+            port = _parse_int(
+                srv.findtext("port"),
+                object_path=f"objects/radius_server_profiles/{name}",
+                field=f"server/{srv_name}/port",
+                default=1812,
+            )
             servers.append({
                 "name": srv_name,
                 "ip_address": srv.findtext("ip-address") or "",
@@ -3816,18 +4004,20 @@ def export_radius_server_profiles(vsys_root, shared_root=None) -> list[dict]:
                 elif tag == "EAP-TTLS-with-PAP":
                     d["protocol"] = {"EAP_TTLS_with_PAP": {}}
                 break
-        retries_raw = entry.findtext("retries")
-        if retries_raw:
-            try:
-                d["retries"] = int(retries_raw)
-            except ValueError:
-                pass
-        timeout_raw = entry.findtext("timeout")
-        if timeout_raw:
-            try:
-                d["timeout"] = int(timeout_raw)
-            except ValueError:
-                pass
+        retries = _parse_int(
+            entry.findtext("retries"),
+            object_path=f"objects/radius_server_profiles/{name}",
+            field="retries",
+        )
+        if retries is not None:
+            d["retries"] = retries
+        timeout = _parse_int(
+            entry.findtext("timeout"),
+            object_path=f"objects/radius_server_profiles/{name}",
+            field="timeout",
+        )
+        if timeout is not None:
+            d["timeout"] = timeout
         out.append(d)
     out.sort(key=lambda x: x["name"].lower())
     return out
@@ -3854,11 +4044,12 @@ def export_ldap_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         servers = []
         for srv in entry.findall("server/entry"):
             srv_name = srv.get("name", "")
-            port_raw = srv.findtext("port") or "389"
-            try:
-                port = int(port_raw)
-            except ValueError:
-                port = 389
+            port = _parse_int(
+                srv.findtext("port"),
+                object_path=f"objects/ldap_server_profiles/{name}",
+                field=f"server/{srv_name}/port",
+                default=389,
+            )
             servers.append({
                 "name": srv_name,
                 "address": srv.findtext("address") or "",
@@ -3882,18 +4073,20 @@ def export_ldap_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         ldap_type = entry.findtext("ldap-type") or entry.findtext("type")
         if ldap_type and ldap_type in _LDAP_TYPE_MAP:
             d["ldap_type"] = _LDAP_TYPE_MAP[ldap_type]
-        timelimit_raw = entry.findtext("timelimit")
-        if timelimit_raw:
-            try:
-                d["timelimit"] = int(timelimit_raw)
-            except ValueError:
-                pass
-        retry_raw = entry.findtext("retry-interval")
-        if retry_raw:
-            try:
-                d["retry_interval"] = int(retry_raw)
-            except ValueError:
-                pass
+        timelimit = _parse_int(
+            entry.findtext("timelimit"),
+            object_path=f"objects/ldap_server_profiles/{name}",
+            field="timelimit",
+        )
+        if timelimit is not None:
+            d["timelimit"] = timelimit
+        retry_interval = _parse_int(
+            entry.findtext("retry-interval"),
+            object_path=f"objects/ldap_server_profiles/{name}",
+            field="retry-interval",
+        )
+        if retry_interval is not None:
+            d["retry_interval"] = retry_interval
         ssl_raw = entry.findtext("ssl")
         if ssl_raw is not None:
             d["ssl"] = ssl_raw.lower() == "yes"
@@ -3918,11 +4111,12 @@ def export_kerberos_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         servers = []
         for srv in entry.findall("server/entry"):
             srv_name = srv.get("name", "")
-            port_raw = srv.findtext("port") or "88"
-            try:
-                port = int(port_raw)
-            except ValueError:
-                port = 88
+            port = _parse_int(
+                srv.findtext("port"),
+                object_path=f"objects/kerberos_server_profiles/{name}",
+                field=f"server/{srv_name}/port",
+                default=88,
+            )
             servers.append({
                 "name": srv_name,
                 "host": srv.findtext("host") or srv.findtext("server") or "",
@@ -3966,12 +4160,13 @@ def export_saml_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         d["sso_bindings"] = sso_bindings
         if slo_bindings_raw and slo_bindings_raw in ("post", "redirect"):
             d["slo_bindings"] = slo_bindings_raw
-        max_skew_raw = entry.findtext("max-clock-skew")
-        if max_skew_raw:
-            try:
-                d["max_clock_skew"] = int(max_skew_raw)
-            except ValueError:
-                pass
+        max_skew = _parse_int(
+            entry.findtext("max-clock-skew"),
+            object_path=f"objects/saml_server_profiles/{name}",
+            field="max-clock-skew",
+        )
+        if max_skew is not None:
+            d["max_clock_skew"] = max_skew
         validate_raw = entry.findtext("validate-idp-certificate")
         if validate_raw is not None:
             d["validate_idp_certificate"] = validate_raw.lower() == "yes"
@@ -4154,12 +4349,13 @@ def _mgmt_from_el(sys_el) -> dict:
             d[flag] = val.strip().lower() != "yes"
 
     for xml_field, key in (("ssh-port", "ssh_port"), ("https-port", "https_port")):
-        raw = sys_el.findtext(xml_field)
-        if raw:
-            try:
-                d[key] = int(raw)
-            except ValueError:
-                pass
+        val = _parse_int(
+            sys_el.findtext(xml_field),
+            object_path="device_setup/management_interface",
+            field=xml_field,
+        )
+        if val is not None:
+            d[key] = val
     return d
 
 
@@ -4289,12 +4485,10 @@ def export_high_availability(root) -> dict:
 
     group_el = ha_el.find("group")
     if group_el is not None:
-        group_id_raw = group_el.findtext("group-id")
+        group_id_raw = (group_el.findtext("group-id") or "").strip()
         if group_id_raw:
-            try:
-                d["group_id"] = int(group_id_raw)
-            except ValueError:
-                d["group_id"] = group_id_raw.strip()
+            parsed_gid = _parse_int(group_id_raw)
+            d["group_id"] = parsed_gid if parsed_gid is not None else group_id_raw
         description = group_el.findtext("description")
         if description:
             d["description"] = description.strip()
@@ -4304,12 +4498,12 @@ def export_high_availability(root) -> dict:
         mode_el = group_el.find("mode")
         if mode_el is not None and len(mode_el):
             d["mode"] = mode_el[0].tag
-        priority_raw = group_el.findtext("election-option/device-priority")
+        priority_raw = (group_el.findtext("election-option/device-priority") or "").strip()
         if priority_raw:
-            try:
-                d["election_priority"] = int(priority_raw)
-            except ValueError:
-                d["election_priority"] = priority_raw.strip()
+            parsed_prio = _parse_int(priority_raw)
+            d["election_priority"] = (
+                parsed_prio if parsed_prio is not None else priority_raw
+            )
 
     interface_el = ha_el.find("interface")
     interfaces: dict = {}
@@ -4342,11 +4536,12 @@ def export_tacacs_server_profiles(vsys_root, shared_root=None) -> list[dict]:
         servers = []
         for srv in entry.findall("server/entry"):
             srv_name = srv.get("name", "")
-            port_raw = srv.findtext("port") or "49"
-            try:
-                port = int(port_raw)
-            except ValueError:
-                port = 49
+            port = _parse_int(
+                srv.findtext("port"),
+                object_path=f"objects/tacacs_server_profiles/{name}",
+                field=f"server/{srv_name}/port",
+                default=49,
+            )
             servers.append({
                 "name": srv_name,
                 "address": srv.findtext("address") or "",
@@ -4361,12 +4556,13 @@ def export_tacacs_server_profiles(vsys_root, shared_root=None) -> list[dict]:
             proto_upper = proto_raw.upper()
             if proto_upper in ("CHAP", "PAP"):
                 d["protocol"] = proto_upper
-        timeout_raw = entry.findtext("timeout")
-        if timeout_raw:
-            try:
-                d["timeout"] = int(timeout_raw)
-            except ValueError:
-                pass
+        timeout = _parse_int(
+            entry.findtext("timeout"),
+            object_path=f"objects/tacacs_server_profiles/{name}",
+            field="timeout",
+        )
+        if timeout is not None:
+            d["timeout"] = timeout
         single_conn_raw = entry.findtext("use-single-connection")
         if single_conn_raw is not None:
             d["use_single_connection"] = single_conn_raw.lower() == "yes"
@@ -4375,7 +4571,9 @@ def export_tacacs_server_profiles(vsys_root, shared_root=None) -> list[dict]:
     return out
 
 
-def _parse_qos_bandwidth(el: Element) -> dict:
+def _parse_qos_bandwidth(
+    el: Element, *, object_path: str | None = None, field_prefix: str = ""
+) -> dict:
     """Parse egress-guaranteed/egress-max bandwidth values off an element,
     if present. Used for both the aggregate (mbps/percentage) level and the
     optional per-class 'bandwidth' wrapper."""
@@ -4384,12 +4582,13 @@ def _parse_qos_bandwidth(el: Element) -> dict:
         ("egress_guaranteed", "egress-guaranteed"),
         ("egress_max", "egress-max"),
     ):
-        val = el.findtext(xml_tag)
+        val = _parse_int(
+            el.findtext(xml_tag),
+            object_path=object_path,
+            field=f"{field_prefix}{xml_tag}",
+        )
         if val is not None:
-            try:
-                out[scm_key] = int(val)
-            except ValueError:
-                pass
+            out[scm_key] = val
     return out
 
 
@@ -4420,7 +4619,11 @@ def export_qos_interface_profiles(network_root) -> list[dict]:
                 if bw_el is None:
                     continue
                 d["bandwidth_type"] = bandwidth_type
-                d.update(_parse_qos_bandwidth(bw_el))
+                d.update(_parse_qos_bandwidth(
+                    bw_el,
+                    object_path=f"network/qos_profiles/{name}",
+                    field_prefix=f"{bandwidth_type}/",
+                ))
 
                 classes = []
                 class_container = bw_el.find("class")
@@ -4433,7 +4636,11 @@ def export_qos_interface_profiles(network_root) -> list[dict]:
                             cls_d["priority"] = priority
                         # bandwidth may be a nested wrapper or direct children
                         cls_bw_el = cls_entry.find("bandwidth")
-                        cls_bw = _parse_qos_bandwidth(cls_bw_el if cls_bw_el is not None else cls_entry)
+                        cls_bw = _parse_qos_bandwidth(
+                            cls_bw_el if cls_bw_el is not None else cls_entry,
+                            object_path=f"network/qos_profiles/{name}",
+                            field_prefix=f"{bandwidth_type}/class/{cls_name}/",
+                        )
                         cls_d.update(cls_bw)
                         classes.append(cls_d)
                 classes.sort(key=lambda c: c["name"].lower())
@@ -4445,22 +4652,23 @@ def export_qos_interface_profiles(network_root) -> list[dict]:
     return out
 
 
-def _threshold_entry(el) -> dict:
+def _threshold_entry(el, *, field_prefix: str = "") -> dict:
     """Read an <enabled>/<threshold> pair from a botnet http-detection element."""
     d: dict = {}
     enabled_raw = el.findtext("enabled")
     if enabled_raw is not None:
         d["enabled"] = enabled_raw.strip().lower() == "yes"
-    threshold_raw = el.findtext("threshold")
-    if threshold_raw:
-        try:
-            d["threshold"] = int(threshold_raw)
-        except ValueError:
-            pass
+    threshold = _parse_int(
+        el.findtext("threshold"),
+        object_path="shared/botnet_report",
+        field=f"{field_prefix}threshold",
+    )
+    if threshold is not None:
+        d["threshold"] = threshold
     return d
 
 
-def _unknown_proto_entry(el) -> dict:
+def _unknown_proto_entry(el, *, field_prefix: str = "") -> dict:
     """Read destinations/sessions-per-hour and session-length from a botnet
     unknown-tcp/unknown-udp element."""
     d: dict = {}
@@ -4468,12 +4676,13 @@ def _unknown_proto_entry(el) -> dict:
         ("destinations-per-hour", "destinations_per_hour"),
         ("sessions-per-hour", "sessions_per_hour"),
     ):
-        raw = el.findtext(xml_field)
-        if raw:
-            try:
-                d[key] = int(raw)
-            except ValueError:
-                pass
+        val = _parse_int(
+            el.findtext(xml_field),
+            object_path="shared/botnet_report",
+            field=f"{field_prefix}{xml_field}",
+        )
+        if val is not None:
+            d[key] = val
     length_el = el.find("session-length")
     if length_el is not None:
         length: dict = {}
@@ -4481,12 +4690,13 @@ def _unknown_proto_entry(el) -> dict:
             ("maximum-bytes", "maximum_bytes"),
             ("minimum-bytes", "minimum_bytes"),
         ):
-            raw = length_el.findtext(xml_field)
-            if raw:
-                try:
-                    length[key] = int(raw)
-                except ValueError:
-                    pass
+            val = _parse_int(
+                length_el.findtext(xml_field),
+                object_path="shared/botnet_report",
+                field=f"{field_prefix}session-length/{xml_field}",
+            )
+            if val is not None:
+                length[key] = val
         if length:
             d["session_length"] = length
     return d
@@ -4525,7 +4735,7 @@ def export_botnet_report(shared_root) -> dict:
                 el = http_el.find(xml_field)
                 if el is None:
                     continue
-                entry = _threshold_entry(el)
+                entry = _threshold_entry(el, field_prefix=f"http/{xml_field}/")
                 if entry:
                     http[key] = entry
             if http:
@@ -4545,7 +4755,9 @@ def export_botnet_report(shared_root) -> dict:
                 proto_el = unknown_el.find(xml_field)
                 if proto_el is None:
                     continue
-                proto = _unknown_proto_entry(proto_el)
+                proto = _unknown_proto_entry(
+                    proto_el, field_prefix=f"unknown-applications/{xml_field}/"
+                )
                 if proto:
                     unknown[key] = proto
             if unknown:
@@ -4557,12 +4769,13 @@ def export_botnet_report(shared_root) -> dict:
     report_el = botnet_el.find("report")
     if report_el is not None:
         report: dict = {}
-        topn_raw = report_el.findtext("topn")
-        if topn_raw:
-            try:
-                report["topn"] = int(topn_raw)
-            except ValueError:
-                pass
+        topn = _parse_int(
+            report_el.findtext("topn"),
+            object_path="shared/botnet_report",
+            field="report/topn",
+        )
+        if topn is not None:
+            report["topn"] = topn
         scheduled_raw = report_el.findtext("scheduled")
         if scheduled_raw is not None:
             report["scheduled"] = scheduled_raw.strip().lower() == "yes"

@@ -16,6 +16,7 @@ from parsers._devicegroup import (
 )
 from parsers._helpers import bare_parent_interface_aliases
 from export.objects import (
+    collect_parse_warnings,
     export_tags,
     export_addresses,
     export_address_groups,
@@ -385,6 +386,30 @@ def build_export(
     (``"pre"`` or ``"post"``); template/firewall-scoped sections (zones,
     network, device setup, HA, certificates, GlobalProtect) stay empty.
     """
+    warnings: list[dict] = []
+    with collect_parse_warnings(warnings):
+        return _build_export(
+            root, vsys_root, shared_root, network_root,
+            source_file, vsys,
+            normalize_names=normalize_names,
+            device_group=device_group,
+            allow_name_collisions=allow_name_collisions,
+            warnings=warnings,
+        )
+
+
+def _build_export(
+    root: Element,
+    vsys_root: Element | None,
+    shared_root: Element | None,
+    network_root: Element | None,
+    source_file: str,
+    vsys: str,
+    normalize_names: bool,
+    device_group: DeviceGroupScope | None,
+    allow_name_collisions: bool,
+    warnings: list[dict],
+) -> dict:
     dg = device_group is not None
     if dg:
         network_root = None
@@ -392,7 +417,6 @@ def build_export(
     virtual_routers = get_virtual_routers_export(network_root)
 
     # Collect all migration warnings from VR notes
-    warnings = []
     for vr in virtual_routers:
         for note in vr.get("_migration_notes", []):
             warnings.append({
