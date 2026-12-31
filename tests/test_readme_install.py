@@ -93,16 +93,20 @@ def test_project_layout_lists_all_tracked_root_entries():
 
 
 def test_documented_test_recipe_matches_ci():
-    """#82: the README's SDK pin and pytest command must match tests.yml."""
+    """#82: the README's SDK pin and pytest command must match CI."""
     ci = TESTS_YML.read_text(encoding="utf-8")
-    ci_pin = re.search(r"pan-scm-sdk==([\w.]+)", ci)
-    assert ci_pin, "tests.yml must install a pinned pan-scm-sdk"
     doc_pin = re.search(r"pan-scm-sdk==([\w.]+)", README)
     assert doc_pin, "README must document the pinned pan-scm-sdk install"
-    assert doc_pin.group(1) == ci_pin.group(1), (
-        f"README documents pan-scm-sdk=={doc_pin.group(1)} but tests.yml pins "
-        f"pan-scm-sdk=={ci_pin.group(1)} — keep the pin in sync"
-    )
+    lockfiles = re.findall(r"-r\s+(\.github/requirements-[\w-]+\.txt)", ci)
+    assert lockfiles, "tests.yml must install dependencies from CI lockfiles"
+    for rel_path in lockfiles:
+        lock_text = (ROOT / rel_path).read_text(encoding="utf-8")
+        ci_pin = re.search(r"^pan-scm-sdk==([\w.]+)", lock_text, re.MULTILINE)
+        assert ci_pin, f"{rel_path} must install a pinned pan-scm-sdk"
+        assert doc_pin.group(1) == ci_pin.group(1), (
+            f"README documents pan-scm-sdk=={doc_pin.group(1)} but {rel_path} pins "
+            f"pan-scm-sdk=={ci_pin.group(1)} — keep the pin in sync"
+        )
     assert "python -m pytest tests/ -rs" in ci, "tests.yml must run pytest with -rs"
     assert "python -m pytest tests/ -rs" in README, (
         "README must document the same pytest command CI runs"
