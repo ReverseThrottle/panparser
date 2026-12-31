@@ -524,8 +524,9 @@ class PanosViewerApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = f"PAN-OS Config Viewer — {self._config_path}  (vsys: {self._vsys})"
         vsys_root, shared_root, network_root = self._roots
+        vsys_label = self._vsys if vsys_root is not None else "none"
+        self.title = f"PAN-OS Config Viewer — {self._config_path}  (vsys: {vsys_label})"
 
         # Load all data up front
         roots_map = {

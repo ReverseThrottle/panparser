@@ -960,6 +960,17 @@ def build_export(
                 ),
             })
 
+    if not dg and vsys_root is None:
+        warnings.append({
+            "severity": "warn",
+            "object_path": "meta/vsys",
+            "message": (
+                f"No <vsys> container was found in the config; requested vsys "
+                f"'{vsys}' was not resolved, meta.vsys is null, and "
+                "vsys-scoped sections are empty."
+            ),
+        })
+
     data = {
         "meta": {
             "schema_version": "1.2",
@@ -967,7 +978,7 @@ def build_export(
             "exported_at": datetime.now(timezone.utc).isoformat(),
             "hostname": hostname,
             "sw_version": sw_version,
-            "vsys": None if dg else vsys,
+            "vsys": None if (dg or vsys_root is None) else vsys,
             **({"device_group": device_group.name,
                 "device_group_chain": device_group.chain} if dg else {}),
         },

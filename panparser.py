@@ -271,17 +271,22 @@ def load_config(path: str) -> Element:
 
 
 class VsysNotFoundError(Exception):
-    """Requested vsys is absent from a non-empty vsys container.
+    """Requested vsys is absent from the config's vsys container.
 
     Carries the available vsys names so entry points can report them
-    instead of silently exporting a different vsys (issue #78).
+    instead of silently exporting a different or empty vsys (issue #78).
     """
 
     def __init__(self, vsys_name: str, available: list[str]):
         self.vsys_name = vsys_name
         self.available = available
+        listing = (
+            ", ".join(available)
+            if available
+            else "(none: no vsys entries in this config)"
+        )
         super().__init__(
-            f"vsys '{vsys_name}' not found; available: {', '.join(available)}"
+            f"vsys '{vsys_name}' not found; available: {listing}"
         )
 
 
@@ -305,8 +310,9 @@ def find_roots(root: Element, vsys_name: str, include_shared: bool):
     Handles both running-config and 'show config all' formats, as well as
     configs that use a <response> wrapper from the API.
 
-    Raises VsysNotFoundError if a vsys container exists but has no entry
-    named vsys_name. An absent or empty vsys container yields vsys_root=None.
+    Raises VsysNotFoundError if a vsys container exists (including an empty
+    <vsys/>) but has no entry named vsys_name. An absent vsys container
+    yields vsys_root=None.
     """
     root = _unwrap_config(root)
 
@@ -319,12 +325,13 @@ def find_roots(root: Element, vsys_name: str, include_shared: bool):
     vsys_root = None
     vsys_container = device_entry.find("vsys")
     if vsys_container is not None:
+        entries = vsys_container.findall("entry")
         vsys_root = next(
-            (e for e in vsys_container.findall("entry") if e.get("name") == vsys_name),
+            (e for e in entries if e.get("name") == vsys_name),
             None,
         )
-        if vsys_root is None and len(vsys_container) > 0:
-            available = [e.get("name", "") for e in vsys_container]
+        if vsys_root is None:
+            available = [e.get("name", "") for e in entries]
             raise VsysNotFoundError(vsys_name, available)
 
     shared_root = root.find("shared") if include_shared else None
@@ -466,7 +473,11 @@ def main() -> None:
         f"[bold]PAN-OS Config:[/bold] {escape(args.config)}\n"
         + (f"[dim]device group:[/dim] {escape(args.device_group)} "
            f"(objects only; chain: {escape(' > '.join(device_scope.chain))})  |  "
-           if device_scope else f"[dim]vsys:[/dim] {escape(args.vsys)}  |  ")
+           if device_scope else (
+               f"[dim]vsys:[/dim] {escape(args.vsys)}  |  "
+               if vsys_root is not None
+               else "[dim]vsys:[/dim] none (no <vsys> container)  |  "
+           ))
         + f"[dim]shared:[/dim] {'yes' if (shared_root is not None or (device_scope and not args.no_shared)) else 'no'}  |  "
         f"[dim]format:[/dim] {'full (show config all)' if is_full_config else 'running-config'}"
         + (f"  |  [dim]grep:[/dim] {escape(grep)}" if grep else ""),

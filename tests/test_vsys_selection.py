@@ -41,10 +41,52 @@ MULTI_VSYS_CONFIG = """
 """
 
 
+EMPTY_VSYS_CONFIG = """
+<config>
+  <devices>
+    <entry name="localhost.localdomain">
+      <network/>
+      <vsys/>
+    </entry>
+  </devices>
+  <shared/>
+</config>
+"""
+
+NO_VSYS_CONFIG = """
+<config>
+  <devices>
+    <entry name="localhost.localdomain">
+      <network/>
+    </entry>
+  </devices>
+  <shared>
+    <address>
+      <entry name="shared-host"><ip-netmask>10.9.9.9/32</ip-netmask></entry>
+    </address>
+  </shared>
+</config>
+"""
+
+
 @pytest.fixture
 def multi_vsys_config(tmp_path):
     path = tmp_path / "multi.xml"
     path.write_text(MULTI_VSYS_CONFIG, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def empty_vsys_config(tmp_path):
+    path = tmp_path / "empty_vsys.xml"
+    path.write_text(EMPTY_VSYS_CONFIG, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def no_vsys_config(tmp_path):
+    path = tmp_path / "no_vsys.xml"
+    path.write_text(NO_VSYS_CONFIG, encoding="utf-8")
     return path
 
 
@@ -119,14 +161,27 @@ def test_find_roots_absent_vsys_raises_in_response_wrapper():
         find_roots(root, "vsys99", include_shared=True)
 
 
-def test_find_roots_empty_vsys_container_still_yields_none():
-    # Boundary decision: an empty/absent vsys container is the existing
-    # empty-state case, not a mislabeled export — behavior unchanged.
+def test_find_roots_empty_vsys_container_raises_with_empty_available():
     root = ET.fromstring(
         '<config><devices><entry name="d"><vsys/></entry></devices></config>'
     )
-    vsys_root, _, _ = find_roots(root, "vsys1", include_shared=True)
-    assert vsys_root is None
+    with pytest.raises(VsysNotFoundError) as excinfo:
+        find_roots(root, "vsys1", include_shared=True)
+    assert excinfo.value.vsys_name == "vsys1"
+    assert excinfo.value.available == []
+    assert str(excinfo.value) == (
+        "vsys 'vsys1' not found; available: (none: no vsys entries in this config)"
+    )
+
+
+def test_find_roots_vsys_container_without_entry_children_raises_empty_available():
+    root = ET.fromstring(
+        '<config><devices><entry name="d"><vsys><other/></vsys></entry></devices></config>'
+    )
+    with pytest.raises(VsysNotFoundError) as excinfo:
+        find_roots(root, "vsys99", include_shared=True)
+    assert excinfo.value.vsys_name == "vsys99"
+    assert excinfo.value.available == []
 
 
 def test_find_roots_no_vsys_container_still_yields_none():
@@ -181,6 +236,41 @@ def test_cli_export_absent_vsys_errors_and_writes_nothing(
     assert not out.exists()
 
 
+def test_cli_export_empty_vsys_container_errors_and_writes_nothing(
+    tmp_path, empty_vsys_config, monkeypatch, capsys
+):
+    out = tmp_path / "out.json"
+    with pytest.raises(SystemExit) as excinfo:
+        _run_cli(monkeypatch, str(empty_vsys_config), "--vsys", "vsys99",
+                 "--output", str(out))
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert (
+        "Error: vsys 'vsys99' not found; available: "
+        "(none: no vsys entries in this config)"
+    ) in err
+    assert not out.exists()
+
+
+def test_cli_export_no_vsys_container_nulls_meta_vsys_and_warns(
+    tmp_path, no_vsys_config, monkeypatch, capsys
+):
+    out = tmp_path / "out.json"
+    with pytest.raises(SystemExit) as excinfo:
+        _run_cli(monkeypatch, str(no_vsys_config), "--vsys", "vsys99",
+                 "--output", str(out))
+    assert excinfo.value.code == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["meta"]["vsys"] is None
+    assert [a["name"] for a in data["objects"]["addresses"]] == ["shared-host"]
+    vsys_warnings = [
+        w for w in data["migration_warnings"] if w["object_path"] == "meta/vsys"
+    ]
+    assert len(vsys_warnings) == 1
+    assert vsys_warnings[0]["severity"] == "warn"
+    assert "vsys99" in vsys_warnings[0]["message"]
+
+
 # ── CLI: display path ─────────────────────────────────────────────────────────
 
 
@@ -191,6 +281,30 @@ def test_cli_display_absent_vsys_errors(multi_vsys_config, monkeypatch, capsys):
     assert excinfo.value.code == 1
     err = capsys.readouterr().err
     assert "Error: vsys 'vsys99' not found; available: vsys1, vsys2" in err
+
+
+def test_cli_display_empty_vsys_container_errors(
+    empty_vsys_config, monkeypatch, capsys
+):
+    with pytest.raises(SystemExit) as excinfo:
+        _run_cli(monkeypatch, str(empty_vsys_config), "--vsys", "vsys99",
+                 "--section", "addresses", "--no-color")
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert (
+        "Error: vsys 'vsys99' not found; available: "
+        "(none: no vsys entries in this config)"
+    ) in err
+
+
+def test_cli_display_no_vsys_container_renders_empty_state(
+    no_vsys_config, monkeypatch, capsys
+):
+    _run_cli(monkeypatch, str(no_vsys_config),
+             "--section", "addresses", "--no-color")
+    out = capsys.readouterr().out
+    assert "shared-host" in out
+    assert "none (no <vsys> container)" in out
 
 
 def test_cli_display_valid_vsys2_shows_vsys2_content(
@@ -243,3 +357,46 @@ def test_tui_valid_vsys2_passes_vsys2_root_to_app(multi_vsys_config, monkeypatch
     assert captured["ran"] is True
     assert captured["vsys"] == "vsys2"
     assert captured["vsys_root"].get("name") == "vsys2"
+
+
+def test_tui_empty_vsys_container_errors_before_app_starts(
+    empty_vsys_config, monkeypatch, capsys
+):
+    class _MustNotStart:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("TUI app must not start for an empty vsys container")
+
+    monkeypatch.setattr(tui, "PanosViewerApp", _MustNotStart)
+    monkeypatch.setattr(
+        sys, "argv", ["tui", str(empty_vsys_config), "--vsys", "vsys99"]
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        tui.main()
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert (
+        "Error: vsys 'vsys99' not found; available: "
+        "(none: no vsys entries in this config)"
+    ) in err
+
+
+def test_tui_no_vsys_container_starts_with_none_vsys_root(
+    no_vsys_config, monkeypatch
+):
+    captured = {}
+
+    class _RecordingApp:
+        def __init__(self, vsys_root, shared_root, network_root, config_path, vsys):
+            captured["vsys_root"] = vsys_root
+            captured["shared_root"] = shared_root
+            captured["vsys"] = vsys
+
+        def run(self):
+            captured["ran"] = True
+
+    monkeypatch.setattr(tui, "PanosViewerApp", _RecordingApp)
+    monkeypatch.setattr(sys, "argv", ["tui", str(no_vsys_config)])
+    tui.main()
+    assert captured["ran"] is True
+    assert captured["vsys_root"] is None
+    assert captured["shared_root"] is not None
