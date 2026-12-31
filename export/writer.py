@@ -252,9 +252,7 @@ def _reconcile_interface_members(
         owner_name = owner["name"]
         reconciled = []
         for interface_name in owner["interfaces"]:
-            if interface_name in known_interfaces or (
-                interface_name == "vlan" and interface_name not in bare_parent_aliases
-            ):
+            if interface_name in known_interfaces:
                 reconciled.append(interface_name)
                 continue
 

@@ -86,11 +86,16 @@ def test_normalized_bare_tunnel_is_rewritten_with_info_warning():
     assert "'tunnel.1'" in warnings[0]["message"]
 
 
-def test_bare_vlan_is_untouched_without_new_warning():
+def test_bare_vlan_without_exported_interface_is_kept_with_warning():
     interfaces, warnings = _reconcile(["vlan"], set())
 
     assert interfaces == ["vlan"]
-    assert warnings == []
+    assert len(warnings) == 1
+    assert warnings[0]["severity"] == "warn"
+    assert warnings[0]["object_path"] == "zones/trust"
+    assert "'vlan'" in warnings[0]["message"]
+    assert "doesn't match any exported interface" in warnings[0]["message"]
+    assert "Dropped bare parent" not in warnings[0]["message"]
 
 
 def test_undefined_interface_is_kept_with_distinct_warning():
@@ -317,10 +322,52 @@ def test_bare_vlan_with_ip_is_rewritten_in_zone_and_virtual_router():
     assert all(w["severity"] == "info" for w in rewrites)
 
 
-def test_bare_vlan_without_ip_stays_unchanged():
+def test_bare_vlan_without_ip_is_kept_with_warning():
     data = _bare_vlan_export("<vlan/>")
 
     assert data["zones"][0]["interfaces"] == ["vlan"]
     assert data["network"]["virtual_routers"][0]["interfaces"] == ["vlan"]
     messages = [w["message"] for w in data["migration_warnings"]]
-    assert not any("'vlan'" in m and ("Rewrote" in m or "doesn't match" in m) for m in messages)
+    assert not any("Rewrote" in m for m in messages)
+    unmatched = [
+        w for w in data["migration_warnings"]
+        if "'vlan'" in w["message"]
+        and "doesn't match any exported interface" in w["message"]
+    ]
+    assert len(unmatched) == 2
+    assert all(w["severity"] == "warn" for w in unmatched)
+    assert [w["object_path"] for w in unmatched] == [
+        "zones/trust",
+        "network/virtual_routers/Internal",
+    ]
+
+
+def test_bare_vlan_member_with_only_numbered_unit_emits_kept_warning():
+    data = _build_export(
+        """
+        <zone>
+          <entry name="trust">
+            <network><layer3><member>vlan</member></layer3></network>
+          </entry>
+        </zone>
+        """,
+        """
+        <interface>
+          <vlan>
+            <units>
+              <entry name="vlan.10"><ip><entry name="10.10.10.1/24"/></ip></entry>
+            </units>
+          </vlan>
+        </interface>
+        """,
+    )
+
+    assert data["zones"][0]["interfaces"] == ["vlan"]
+    unmatched = [
+        w for w in data["migration_warnings"]
+        if "'vlan'" in w["message"]
+        and "doesn't match any exported interface" in w["message"]
+    ]
+    assert len(unmatched) == 1
+    assert unmatched[0]["severity"] == "warn"
+    assert unmatched[0]["object_path"] == "zones/trust"

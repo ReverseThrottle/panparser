@@ -247,6 +247,30 @@ class TestVlanObjectsExportIntegration:
         assert unmatched[0]["object_path"] == "network/vlans/Staff2"
         assert "'vlan.999'" in unmatched[0]["message"]
 
+    def test_bare_vlan_svi_with_only_numbered_unit_kept_with_warning(self):
+        xml = """
+        <vlan>
+          <entry name="Staff">
+            <virtual-interface><interface>vlan</interface></virtual-interface>
+          </entry>
+        </vlan>
+        <interface>
+          <vlan>
+            <units><entry name="vlan.10"/></units>
+          </vlan>
+        </interface>
+        """
+        data = _build_export(xml)
+        assert data["network"]["vlans"][0]["virtual_interface"] == "vlan"
+        unmatched = [
+            w for w in data["migration_warnings"]
+            if "'vlan'" in w["message"]
+            and "doesn't match any exported interface" in w["message"]
+        ]
+        assert len(unmatched) == 1
+        assert unmatched[0]["severity"] == "warn"
+        assert unmatched[0]["object_path"] == "network/vlans/Staff"
+
     def test_bare_tunnel_svi_dropped_with_warning(self):
         xml = """
         <vlan>
