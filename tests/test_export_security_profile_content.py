@@ -126,6 +126,56 @@ class TestExportAntiSpywareProfiles:
         assert "botnet-domains" in p["_migration_notes"][0]
         assert "disable-override" in p["_migration_notes"][0]
 
+    def test_all_known_actions_preserved(self):
+        xml = """
+        <profiles><spyware><entry name="AllActions">
+          <rules>
+            <entry name="r-default"><action><default/></action></entry>
+            <entry name="r-allow"><action><allow/></action></entry>
+            <entry name="r-alert"><action><alert/></action></entry>
+            <entry name="r-drop"><action><drop/></action></entry>
+            <entry name="r-rc"><action><reset-client/></action></entry>
+            <entry name="r-rs"><action><reset-server/></action></entry>
+            <entry name="r-rb"><action><reset-both/></action></entry>
+            <entry name="r-bip"><action><block-ip><track-by>source</track-by><duration>120</duration></block-ip></action></entry>
+          </rules>
+        </entry></spyware></profiles>
+        """
+        p = export_anti_spyware_profiles(_vsys(xml))[0]
+        by_name = {r["name"]: r["action"] for r in p["rules"]}
+        assert by_name == {
+            "r-default": {"default": {}},
+            "r-allow": {"allow": {}},
+            "r-alert": {"alert": {}},
+            "r-drop": {"drop": {}},
+            "r-rc": {"reset_client": {}},
+            "r-rs": {"reset_server": {}},
+            "r-rb": {"reset_both": {}},
+            "r-bip": {"block_ip": {"track_by": "source", "duration": 120}},
+        }
+        assert "_migration_notes" not in p
+
+    def test_unknown_action_dropped_and_noted(self):
+        xml = """
+        <profiles><spyware><entry name="BadActions">
+          <rules>
+            <entry name="r-evil"><action><evil-action/></action></entry>
+            <entry name="r-ns"><action xmlns:x="http://evil.example"><x:drop/></action></entry>
+          </rules>
+          <threat-exception>
+            <entry name="10002"><action><bogus-exc/></action></entry>
+          </threat-exception>
+        </entry></spyware></profiles>
+        """
+        p = export_anti_spyware_profiles(_vsys(xml))[0]
+        assert "action" not in p["rules"][0]
+        assert "action" not in p["rules"][1]
+        assert "action" not in p["threat_exception"][0]
+        notes = p["_migration_notes"][0]
+        assert "rules/r-evil/action (evil-action)" in notes
+        assert "rules/r-ns/action ({http://evil.example}drop)" in notes
+        assert "threat-exception/10002/action (bogus-exc)" in notes
+
     def test_contract_with_scm_sdk(self):
         import pytest
 
@@ -330,6 +380,25 @@ class TestExportDnsSecurityProfiles:
         assert "botnet-domains/threat-exception" in notes
         assert "botnet-domains/rtype-action" in notes
 
+    def test_unknown_list_action_dropped_and_noted(self):
+        xml = """
+        <profiles><dns-security><entry name="BadList">
+          <botnet-domains>
+            <lists>
+              <entry name="evil-list"><action><evil-dns-action/></action></entry>
+              <entry name="bip-list"><action><block-ip><track-by>source</track-by><duration>60</duration></block-ip></action></entry>
+            </lists>
+          </botnet-domains>
+        </entry></dns-security></profiles>
+        """
+        p = export_dns_security_profiles(_vsys(xml))[0]
+        lists = p["botnet_domains"]["lists"]
+        assert "action" not in lists[0]
+        assert "action" not in lists[1]
+        notes = p["_migration_notes"][0]
+        assert "botnet-domains/lists/evil-list/action (evil-dns-action)" in notes
+        assert "botnet-domains/lists/bip-list/action (block-ip)" in notes
+
     def test_contract_with_scm_sdk(self):
         import pytest
 
@@ -488,6 +557,22 @@ class TestExportZoneProtectionProfiles:
             "tags": [{"name": "sgt-100", "tag": "100", "enable": True}]
         }
         assert "net-inspection" in p["_migration_notes"][0]
+
+    def test_unknown_scan_action_dropped_and_noted(self):
+        xml = """
+        <profiles><zone-protection-profile><entry name="ZPBad">
+          <scan>
+            <entry name="8001"><action><evil-scan/></action></entry>
+            <entry name="8002"><action><sinkhole/></action></entry>
+          </scan>
+        </entry></zone-protection-profile></profiles>
+        """
+        p = export_zone_protection_profiles(_net(xml))[0]
+        assert "action" not in p["scan"][0]
+        assert "action" not in p["scan"][1]
+        notes = p["_migration_notes"][0]
+        assert "scan/8001/action (evil-scan)" in notes
+        assert "scan/8002/action (sinkhole)" in notes
 
     def test_contract_with_scm_sdk(self):
         import pytest

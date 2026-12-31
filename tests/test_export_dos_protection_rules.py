@@ -143,6 +143,40 @@ class TestExportDosProtectionRules:
         xml = _rules('<entry name="dos-deny"><action><deny/></action></entry>')
         rule = export_dos_protection_rules(_vsys(xml))[0]
         assert rule["action"] == {"deny": {}}
+        assert "_migration_notes" not in rule
+
+    def test_unknown_action_dropped_and_noted(self):
+        xml = _rules('<entry name="dos-bad"><action><evil-action/></action></entry>')
+        rule = export_dos_protection_rules(_vsys(xml))[0]
+        assert "action" not in rule
+        assert "action (evil-action)" in rule["_migration_notes"][0]
+
+    def test_namespaced_action_dropped_and_noted(self):
+        xml = _rules(
+            '<entry name="dos-ns"><action xmlns:x="http://evil.example">'
+            '<x:deny/></action></entry>'
+        )
+        rule = export_dos_protection_rules(_vsys(xml))[0]
+        assert "action" not in rule
+        assert "{http://evil.example}deny" in rule["_migration_notes"][0]
+
+    def test_unknown_action_surfaced_as_build_export_warning(self):
+        from export.writer import build_export
+
+        data = build_export(
+            ET.fromstring("<config version='11.1.0'/>"),
+            _vsys(_rules('<entry name="dos-bad"><action><bogus-act/></action></entry>')),
+            None,
+            None,
+            "test.xml",
+            "vsys1",
+        )
+        rule = data["policy"]["dos_protection_rules"][0]
+        assert "action" not in rule
+        by_path = {w["object_path"]: w for w in data["migration_warnings"]}
+        assert "policy/dos_protection_rules/dos-bad" in by_path
+        assert "action (bogus-act)" in by_path["policy/dos_protection_rules/dos-bad"]["message"]
+        assert by_path["policy/dos_protection_rules/dos-bad"]["severity"] == "warn"
 
     def test_disabled_no_is_false(self):
         xml = _rules('<entry name="dos-active"><disabled>no</disabled></entry>')
@@ -295,3 +329,22 @@ class TestBuildExportWarning:
         warnings = [w for w in data["migration_warnings"]
                     if w["object_path"].startswith("policy/dos_protection_rules/")]
         assert warnings == []
+
+    def test_both_modes_and_unknown_action_emit_two_distinct_warnings(self):
+        data = self._export(
+            '<entry name="dos-combo">'
+            '<action><bogus-act/></action>'
+            '<protection>'
+            '<classified><profile>SeagrantDDoS</profile></classified>'
+            '<aggregate><profile>UA_2018</profile></aggregate>'
+            '</protection>'
+            '</entry>')
+        rule = data["policy"]["dos_protection_rules"][0]
+        assert "action" not in rule
+        assert rule["protection"] == {"aggregate": {"profile": "UA_2018"}}
+        warnings = [w for w in data["migration_warnings"]
+                    if w["object_path"] == "policy/dos_protection_rules/dos-combo"]
+        assert len(warnings) == 2
+        messages = [w["message"] for w in warnings]
+        assert any("SeagrantDDoS" in m for m in messages)
+        assert any("action (bogus-act)" in m for m in messages)

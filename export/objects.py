@@ -1510,6 +1510,14 @@ def export_aggregate_interfaces(
     return parents, subinterfaces, notes
 
 
+_DECRYPTION_RULE_TYPE_MAP = {
+    "ssl-forward-proxy":      "ssl_forward_proxy",
+    "ssl-inbound-inspection": "ssl_inbound_inspection",
+    "ssl-no-proxy":           "ssl_no_proxy",
+    "ssh-proxy":              "ssh_proxy",
+}
+
+
 def export_decryption_rules(vsys_root) -> list[dict]:
     """Export SSL/TLS decryption policy rules."""
     out = []
@@ -1538,21 +1546,20 @@ def export_decryption_rules(vsys_root) -> list[dict]:
 
         # PAN-OS <type> element maps to SCM type dict
         # e.g. ssl-forward-proxy → {"ssl_forward_proxy": {}}
-        _type_map = {
-            "ssl-forward-proxy":      "ssl_forward_proxy",
-            "ssl-inbound-inspection": "ssl_inbound_inspection",
-            "ssl-no-proxy":           "ssl_no_proxy",
-            "ssh-proxy":              "ssh_proxy",
-        }
         rule_type_el = rule.find("type")
         rule_type: dict | None = None
+        unsupported: list[str] = []
         if rule_type_el is not None:
             # The type element may be a text value or a child element tag
             type_text = rule_type_el.text or ""
             type_child = next(iter(rule_type_el), None)
             raw_type = type_child.tag if type_child is not None else type_text.strip()
-            scm_type_key = _type_map.get(raw_type, raw_type.replace("-", "_"))
-            rule_type = {scm_type_key: {}}
+            if raw_type:
+                scm_type_key = _DECRYPTION_RULE_TYPE_MAP.get(raw_type)
+                if scm_type_key is not None:
+                    rule_type = {scm_type_key: {}}
+                else:
+                    unsupported.append(f"type ({raw_type})")
 
         d: dict = {
             "name": name,
@@ -1581,6 +1588,7 @@ def export_decryption_rules(vsys_root) -> list[dict]:
             d["log_fail"] = log_fail.strip().lower() == "yes"
         if log_success is not None:
             d["log_success"] = log_success.strip().lower() == "yes"
+        _note_unsupported(d, unsupported)
         out.append(d)
     return out
 
@@ -1850,16 +1858,38 @@ def _parse_int(text: str | None) -> int | None:
         return None
 
 
-def _parse_profile_action(action_el: Element | None) -> dict:
+# Valid PAN-OS / SCM one-of action child tags per security-profile context.
+_ANTI_SPYWARE_ACTIONS = frozenset({
+    "default", "allow", "alert", "drop",
+    "reset-client", "reset-server", "reset-both", "block-ip",
+})
+_DNS_SECURITY_LIST_ACTIONS = frozenset({
+    "alert", "allow", "block", "sinkhole",
+})
+_ZONE_PROTECTION_SCAN_ACTIONS = frozenset({
+    "allow", "alert", "block", "block-ip",
+})
+
+
+def _parse_profile_action(
+    action_el: Element | None,
+    allowed: frozenset[str] | set[str],
+) -> tuple[dict, str | None]:
     """Parse a PAN-OS one-of action container into the SDK's snake_case shape.
+
+    Only child tags listed in ``allowed`` are accepted; any unexpected first
+    child tag is dropped and returned as the second tuple element so callers
+    can record a migration note instead of emitting an arbitrary dict key.
 
     Simple actions are empty containers (<action><drop/></action> -> {"drop": {}});
     block-ip carries track-by/duration sub-fields. Used by anti-spyware rules /
     threat exceptions, DNS security lists and zone-protection scan entries.
     """
     if action_el is None:
-        return {}
+        return {}, None
     for child in action_el:
+        if child.tag not in allowed:
+            return {}, child.tag
         if child.tag == "block-ip":
             block: dict = {}
             track_by = child.findtext("track-by")
@@ -1868,9 +1898,9 @@ def _parse_profile_action(action_el: Element | None) -> dict:
             duration = _parse_int(child.findtext("duration"))
             if duration is not None:
                 block["duration"] = duration
-            return {"block_ip": block}
-        return {child.tag.replace("-", "_"): {}}
-    return {}
+            return {"block_ip": block}, None
+        return {child.tag.replace("-", "_"): {}}, None
+    return {}, None
 
 
 def _parse_flag_block(el: Element, allowed: set[str], *, keep_no: bool = False,
@@ -1971,6 +2001,7 @@ def export_anti_spyware_profiles(vsys_root, shared_root=None) -> list[dict]:
         desc = entry.findtext("description") or ""
         if desc:
             d["description"] = desc
+        unsupported: list[str] = []
         rules = []
         for rule_el in entry.findall("rules/entry"):
             # SCM requires severity/category per rule; PAN-OS defaults are 'any'.
@@ -1983,9 +2014,13 @@ def export_anti_spyware_profiles(vsys_root, shared_root=None) -> list[dict]:
             pc = rule_el.findtext("packet-capture")
             if pc:
                 rule["packet_capture"] = pc
-            action = _parse_profile_action(rule_el.find("action"))
+            action, unknown_action = _parse_profile_action(
+                rule_el.find("action"), _ANTI_SPYWARE_ACTIONS
+            )
             if action:
                 rule["action"] = action
+            elif unknown_action is not None:
+                unsupported.append(f"rules/{rule['name']}/action ({unknown_action})")
             rules.append(rule)
         if rules:
             d["rules"] = rules
@@ -1996,9 +2031,13 @@ def export_anti_spyware_profiles(vsys_root, shared_root=None) -> list[dict]:
                 "name": te.get("name", ""),
                 "packet_capture": te.findtext("packet-capture") or "disable",
             }
-            action = _parse_profile_action(te.find("action"))
+            action, unknown_action = _parse_profile_action(
+                te.find("action"), _ANTI_SPYWARE_ACTIONS
+            )
             if action:
                 t["action"] = action
+            elif unknown_action is not None:
+                unsupported.append(f"threat-exception/{t['name']}/action ({unknown_action})")
             exempt = [{"name": e.get("name", "")} for e in te.findall("exempt-ip/entry")]
             if exempt:
                 t["exempt_ip"] = exempt
@@ -2024,7 +2063,8 @@ def export_anti_spyware_profiles(vsys_root, shared_root=None) -> list[dict]:
             members = get_members(entry, f"{src}/member")
             if members:
                 d[dst] = members
-        _note_unsupported(d, _unsupported_tags(entry, ("botnet-domains", "disable-override")))
+        unsupported.extend(_unsupported_tags(entry, ("botnet-domains", "disable-override")))
+        _note_unsupported(d, unsupported)
         out.append(d)
     out.sort(key=lambda x: x["name"].lower())
     return out
@@ -2401,9 +2441,15 @@ def export_dns_security_profiles(vsys_root, shared_root=None) -> list[dict]:
             lists = []
             for l in botnet.findall("lists/entry"):
                 item: dict = {"name": l.get("name", "")}
-                action = _parse_profile_action(l.find("action"))
+                action, unknown_action = _parse_profile_action(
+                    l.find("action"), _DNS_SECURITY_LIST_ACTIONS
+                )
                 if action:
                     item["action"] = action
+                elif unknown_action is not None:
+                    unsupported.append(
+                        f"botnet-domains/lists/{item['name']}/action ({unknown_action})"
+                    )
                 else:
                     # SCM requires an action per list entry; don't fabricate one.
                     unsupported.append(f"botnet-domains/lists/{item['name']}/action (missing)")
@@ -2565,9 +2611,13 @@ def export_zone_protection_profiles(network_root) -> list[dict]:
         scans = []
         for s in entry.findall("scan/entry"):
             scan: dict = {"name": s.get("name", "")}
-            action = _parse_profile_action(s.find("action"))
+            action, unknown_action = _parse_profile_action(
+                s.find("action"), _ZONE_PROTECTION_SCAN_ACTIONS
+            )
             if action:
                 scan["action"] = action
+            elif unknown_action is not None:
+                unsupported.append(f"scan/{scan['name']}/action ({unknown_action})")
             for key in ("interval", "threshold"):
                 val = _parse_int(s.findtext(key))
                 if val is not None:
@@ -2880,6 +2930,9 @@ def export_dos_protection_profiles(vsys_root, shared_root=None) -> list[dict]:
     return out
 
 
+_DOS_RULE_ACTIONS = frozenset({"deny", "allow", "protect"})
+
+
 def _dos_both_modes_note(cls_el: Element) -> str:
     """Migration note for a DoS rule that defines both protection modes.
 
@@ -2945,11 +2998,15 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
         d["service"] = svc if svc else ["any"]
 
         # action: deny / allow / protect
+        unsupported: list[str] = []
         action_el = rule.find("action")
         if action_el is not None:
             action_tag = next((c.tag for c in action_el), None)
-            if action_tag:
-                d["action"] = {action_tag: {}}
+            if action_tag is not None:
+                if action_tag in _DOS_RULE_ACTIONS:
+                    d["action"] = {action_tag: {}}
+                else:
+                    unsupported.append(f"action ({action_tag})")
         else:
             d["action"] = {"deny": {}}
 
@@ -2996,6 +3053,7 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
         if tags:
             d["tag"] = tags
 
+        _note_unsupported(d, unsupported)
         out.append(d)
     return out
 
