@@ -527,9 +527,11 @@ def build_export(
                     "message": note,
                 })
 
-    custom_applications     = export_custom_applications(vsys_root, shared_root)
+    custom_applications     = export_custom_applications(
+        vsys_root, shared_root, warnings=warnings,
+    )
     application_filters     = export_application_filters(
-        vsys_root, shared_root, warnings=warnings
+        vsys_root, shared_root, warnings=warnings,
     )
     schedules               = export_schedules(vsys_root, shared_root)
 
