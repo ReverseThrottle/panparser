@@ -894,13 +894,14 @@ def export_ike_gateways(network_root: Element | None) -> list[dict]:
     return out
 
 
-def export_ipsec_tunnels(network_root: Element | None) -> list[dict]:
+def export_ipsec_tunnels(network_root: Element | None) -> tuple[list[dict], list[str]]:
     if network_root is None:
-        return []
+        return [], []
     container = network_root.find("tunnel/ipsec")
     if container is None:
-        return []
-    out = []
+        return [], []
+    out: list[dict] = []
+    notes: list[str] = []
     for entry in container.findall("entry"):
         name = entry.get("name", "")
         d: dict = {"name": name}
@@ -946,8 +947,29 @@ def export_ipsec_tunnels(network_root: Element | None) -> list[dict]:
                 auto_key["proxy_id"] = proxy_ids
             d["auto_key"] = auto_key
 
+        tm = entry.find("tunnel-monitor")
+        if tm is not None:
+            dest_ip = (tm.findtext("destination-ip") or "").strip()
+            if dest_ip:
+                enable_text = (tm.findtext("enable") or "").strip().lower()
+                tm_d: dict = {
+                    "enable": enable_text != "no",
+                    "destination_ip": dest_ip,
+                }
+                proxy_id = (tm.findtext("proxy-id") or "").strip()
+                if proxy_id:
+                    tm_d["proxy_id"] = proxy_id
+                d["tunnel_monitor"] = tm_d
+            else:
+                notes.append(
+                    f"IPsec tunnel '{name}' has a <tunnel-monitor> block without "
+                    "<destination-ip>; SCM requires destination_ip on tunnel_monitor, "
+                    "so tunnel_monitor was omitted from the export. Configure tunnel "
+                    "monitoring with a destination IP in SCM after migration."
+                )
+
         out.append(d)
-    return out
+    return out, notes
 
 
 def export_interface_management_profiles(network_root: Element | None) -> list[dict]:
