@@ -2991,14 +2991,51 @@ def export_custom_applications(vsys_root, shared_root=None) -> list[dict]:
     return out
 
 
-def export_application_filters(vsys_root, shared_root=None) -> list[dict]:
+# PAN-OS <application-filter>/<characteristic>/<member> tokens -> SCM
+# ApplicationFiltersCreateModel (pan-scm-sdk==0.14.0) boolean field names.
+APPLICATION_FILTER_CHARACTERISTIC_MAP: dict[str, str] = {
+    # Canonical PAN-OS / SCM kebab-case names (1:1 with ApplicationFiltersCreateModel)
+    "evasive": "evasive",
+    "pervasive": "pervasive",
+    "excessive-bandwidth-use": "excessive_bandwidth_use",
+    "used-by-malware": "used_by_malware",
+    "transfers-files": "transfers_files",
+    "has-known-vulnerabilities": "has_known_vulnerabilities",
+    "tunnels-other-apps": "tunnels_other_apps",
+    "prone-to-misuse": "prone_to_misuse",
+    "is-saas": "is_saas",
+    # PAN-OS alternate / App-ID characteristic vocabulary aliases
+    "evades": "evasive",
+    "evasive-behavior": "evasive",
+    "pervasive-use": "pervasive",
+    "excessive-bandwidth": "excessive_bandwidth_use",
+    "consume-big-bandwidth": "excessive_bandwidth_use",
+    "able-to-transfer-file": "transfers_files",
+    "has-known-vulnerability": "has_known_vulnerabilities",
+    "tunnel-other-application": "tunnels_other_apps",
+    "tunnels-other-applications": "tunnels_other_apps",
+}
+
+
+def export_application_filters(
+    vsys_root,
+    shared_root=None,
+    warnings: list[dict] | None = None,
+) -> list[dict]:
     """Export application filter definitions from vsys + shared scopes.
 
     Merges via iter_entries (vsys first, then shared), matching the viewer
     (get_application_filters) and the #107 shared-merge convention: an entry
     present in both scopes appears twice, one per scope — no dedupe.
+
+    Maps supported ``<characteristic><member>`` tokens to their corresponding
+    SCM ``ApplicationFiltersCreateModel`` boolean fields (True only; absent
+    characteristics are omitted). Unrecognized tokens are recorded as
+    migration warnings when ``warnings`` is provided (wired to
+    ``migration_warnings`` by ``build_export()``).
     """
     out = []
+    pending_warnings: list[tuple[str, dict]] = []
     for entry, _ in iter_entries(vsys_root, shared_root, "application-filter"):
         name = entry.get("name", "")
         d: dict = {"name": name}
@@ -3020,6 +3057,23 @@ def export_application_filters(vsys_root, shared_root=None) -> list[dict]:
             d["technology"] = technologies
         if risks:
             d["risk"] = risks
+        for raw_char in get_members(entry, "characteristic/member"):
+            token = raw_char.strip()
+            if not token:
+                continue
+            scm_field = APPLICATION_FILTER_CHARACTERISTIC_MAP.get(token.lower())
+            if scm_field is not None:
+                d[scm_field] = True
+            elif warnings is not None:
+                pending_warnings.append((name.lower(), {
+                    "severity": "warn",
+                    "object_path": f"objects/application_filters/{name}",
+                    "message": (
+                        f"Application filter '{name}' has unsupported characteristic "
+                        f"'{token}'; no matching SCM ApplicationFilters field exists, "
+                        "so it was omitted from the export. Review this filter in SCM."
+                    ),
+                }))
         new_appid = entry.findtext("new-appid")
         if new_appid == "yes":
             d["new_appid"] = True
@@ -3028,6 +3082,9 @@ def export_application_filters(vsys_root, shared_root=None) -> list[dict]:
             d["exclude"] = excludes
         out.append(d)
     out.sort(key=lambda x: x["name"].lower())
+    if warnings is not None and pending_warnings:
+        pending_warnings.sort(key=lambda item: item[0])
+        warnings.extend(w for _, w in pending_warnings)
     return out
 
 
