@@ -466,7 +466,7 @@ def _build_export(
     gp_app_crypto_profiles = export_gp_app_crypto_profiles(network_root)
     ipsec_crypto_profiles = export_ipsec_crypto_profiles(network_root)
     ike_gateways          = export_ike_gateways(network_root)
-    ipsec_tunnels         = export_ipsec_tunnels(network_root)
+    ipsec_tunnels, ipsec_tunnel_notes = export_ipsec_tunnels(network_root)
     lldp_profiles           = export_lldp_profiles(network_root)
     virtual_wires           = export_virtual_wires(network_root)
     vlan_objects            = export_vlan_objects(network_root)
@@ -1005,6 +1005,12 @@ def _build_export(
             "message": agg_msg,
         })
         warnings.extend(per_gw_warnings)
+    for note in ipsec_tunnel_notes:
+        warnings.append({
+            "severity": "warn",
+            "object_path": "network/ipsec_tunnels",
+            "message": note,
+        })
     total_ifaces = (
         len(loopback_interfaces) + len(tunnel_interfaces) + len(vlan_interfaces)
         + len(ethernet_parents) + len(ethernet_subinterfaces)
