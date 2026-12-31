@@ -1117,22 +1117,27 @@ def _get_bgp_export(
                 ),
                 "route_table": rr.findtext("route-table") or "unicast",
                 "enable": rr.findtext("enable") != "no",
-                "set_origin": rr.findtext("set-origin") or "",
-                "set_med": rr.findtext("set-med") or "",
-                "metric": rr.findtext("metric") or "",
             }
-            local_pref = rr.findtext("set-local-preference")
-            if local_pref:
-                try:
-                    rule["set_local_preference"] = int(local_pref)
-                except ValueError:
-                    pass
-            as_path_limit = rr.findtext("set-as-path-limit")
-            if as_path_limit:
-                try:
-                    rule["set_as_path_limit"] = int(as_path_limit)
-                except ValueError:
-                    pass
+            # SCM BgpRedistRule (extra="forbid") declares set_origin
+            # Optional[str] with pattern ^igp|egp|incomplete$ and set_med /
+            # metric Optional[int], so "" placeholders fail model_validate —
+            # omit absent keys and coerce numerics (#179). Non-integer text
+            # skips the key instead of crashing the export.
+            set_origin = (rr.findtext("set-origin") or "").strip()
+            if set_origin:
+                rule["set_origin"] = set_origin
+            for key, tag in (
+                ("set_med", "set-med"),
+                ("metric", "metric"),
+                ("set_local_preference", "set-local-preference"),
+                ("set_as_path_limit", "set-as-path-limit"),
+            ):
+                text = rr.findtext(tag)
+                if text:
+                    try:
+                        rule[key] = int(text)
+                    except ValueError:
+                        pass
             set_community = get_members(rr, "set-community/member")
             if set_community:
                 rule["set_community"] = set_community

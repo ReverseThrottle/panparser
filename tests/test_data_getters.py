@@ -702,16 +702,17 @@ def test_vr_export_full(roots):
     assert peer2["local_ip"] == "" and peer2["local_interface"] == "loopback.5"
     # interface-only local binding (not bare "loopback") emits a migration note
     assert any("peer-2" in n and "local_ip" in n for n in notes)
+    # #179: absent <set-med> omits the key (no "" placeholder); set_med/metric are int
     assert bgp["redist_rules"] == [
         {
             "name": "rr-static", "address_family_identifier": "ipv4",
             "route_table": "unicast", "enable": True, "set_origin": "igp",
-            "set_med": "", "metric": "5",
+            "metric": 5,
         },
         {
             "name": "rr-full", "address_family_identifier": "ipv4",
             "route_table": "unicast", "enable": True, "set_origin": "igp",
-            "set_med": "100", "metric": "5",
+            "set_med": 100, "metric": 5,
             "set_local_preference": 200,
             "set_as_path_limit": 10,
             "set_community": ["65000:100", "no-export"],
@@ -719,12 +720,19 @@ def test_vr_export_full(roots):
         },
     ]
     rr_static, rr_full = bgp["redist_rules"]
-    expected_base_keys = [
+    assert list(rr_static.keys()) == [
+        "name", "address_family_identifier", "route_table", "enable",
+        "set_origin", "metric",
+    ]
+    assert list(rr_full.keys()) == [
         "name", "address_family_identifier", "route_table", "enable",
         "set_origin", "set_med", "metric",
+        "set_local_preference", "set_as_path_limit",
+        "set_community", "set_extended_community",
     ]
-    assert list(rr_static.keys()) == expected_base_keys
-    assert list(rr_full.keys())[:7] == expected_base_keys
+    assert type(rr_static["metric"]) is int
+    assert type(rr_full["set_med"]) is int
+    assert type(rr_full["metric"]) is int
     assert type(rr_full["set_local_preference"]) is int
     assert type(rr_full["set_as_path_limit"]) is int
     rps = {p["name"]: p for p in bgp["redist_profiles"]}
@@ -839,39 +847,83 @@ def test_vr_export_ecmp_child_tag_algorithm():
     assert vr["ecmp"] == {"enable": True, "max_paths": None, "algorithm": "balanced_round_robin"}
 
 
-def test_vr_export_bgp_redist_rules_edge_cases():
+def _bgp_redist_rules_inline(inner: str) -> list[dict]:
     net = ET.fromstring(
         "<network><virtual-router><entry name='vr'>"
-        "<protocol><bgp><enable>yes</enable><redist-rules>"
-        "<entry name='rr-bad-ints'>"
-        "<set-local-preference>not-an-int</set-local-preference>"
-        "<set-as-path-limit>bad</set-as-path-limit>"
-        "<set-community/>"
-        "<set-extended-community/>"
-        "</entry>"
-        "<entry name='rr-zero-lp'>"
-        "<set-local-preference>0</set-local-preference>"
-        "<set-as-path-limit>1</set-as-path-limit>"
-        "</entry>"
-        "</redist-rules></bgp></protocol>"
-        "</entry></virtual-router></network>"
+        "<protocol><bgp><enable>yes</enable>"
+        f"<redist-rules>{inner}</redist-rules>"
+        "</bgp></protocol></entry></virtual-router></network>"
     )
+    return _data.get_virtual_routers_export(net)[0]["bgp"]["redist_rules"]
+
+
+def test_vr_export_bgp_redist_rules_edge_cases():
     rules = {
         r["name"]: r
-        for r in _data.get_virtual_routers_export(net)[0]["bgp"]["redist_rules"]
+        for r in _bgp_redist_rules_inline(
+            "<entry name='rr-bad-ints'>"
+            "<set-med>not-an-int</set-med>"
+            "<metric>bad</metric>"
+            "<set-local-preference>not-an-int</set-local-preference>"
+            "<set-as-path-limit>bad</set-as-path-limit>"
+            "<set-community/>"
+            "<set-extended-community/>"
+            "</entry>"
+            "<entry name='rr-zero-lp'>"
+            "<set-med>0</set-med>"
+            "<metric>0</metric>"
+            "<set-local-preference>0</set-local-preference>"
+            "<set-as-path-limit>1</set-as-path-limit>"
+            "</entry>"
+            "<entry name='rr-minimal'>"
+            "<address-family-identifier>ipv4</address-family-identifier>"
+            "<route-table>unicast</route-table>"
+            "<metric>5</metric>"
+            "</entry>"
+            "<entry name='rr-empty-optional'>"
+            "<set-origin></set-origin>"
+            "<set-med></set-med>"
+            "<metric></metric>"
+            "</entry>"
+            "<entry name='rr-whitespace-optional'>"
+            "<set-origin>   </set-origin>"
+            "<set-med>   </set-med>"
+            "<metric>   </metric>"
+            "</entry>"
+        )
     }
     bad = rules["rr-bad-ints"]
-    assert "set_local_preference" not in bad
-    assert "set_as_path_limit" not in bad
-    assert "set_community" not in bad
-    assert "set_extended_community" not in bad
+    assert bad == {
+        "name": "rr-bad-ints", "address_family_identifier": "ipv4",
+        "route_table": "unicast", "enable": True,
+    }
 
     zero_lp = rules["rr-zero-lp"]
+    assert zero_lp["set_med"] == 0
+    assert type(zero_lp["set_med"]) is int
+    assert zero_lp["metric"] == 0
+    assert type(zero_lp["metric"]) is int
     assert zero_lp["set_local_preference"] == 0
     assert type(zero_lp["set_local_preference"]) is int
     assert zero_lp["set_as_path_limit"] == 1
+    assert "set_origin" not in zero_lp
     assert "set_community" not in zero_lp
     assert "set_extended_community" not in zero_lp
+
+    # #179: absent or empty optional elements omit the keys entirely
+    assert rules["rr-minimal"] == {
+        "name": "rr-minimal", "address_family_identifier": "ipv4",
+        "route_table": "unicast", "enable": True, "metric": 5,
+    }
+    assert type(rules["rr-minimal"]["metric"]) is int
+    assert rules["rr-empty-optional"] == {
+        "name": "rr-empty-optional", "address_family_identifier": "ipv4",
+        "route_table": "unicast", "enable": True,
+    }
+    assert rules["rr-whitespace-optional"] == {
+        "name": "rr-whitespace-optional", "address_family_identifier": "ipv4",
+        "route_table": "unicast", "enable": True,
+    }
 
 
 def test_vr_export_bgp_redist_rule_contract_with_scm_sdk(roots):
@@ -881,8 +933,37 @@ def test_vr_export_bgp_redist_rule_contract_with_scm_sdk(roots):
     _, _, network = roots
     vrs = _data.get_virtual_routers_export(network)
     rules = {r["name"]: r for r in vrs[0]["bgp"]["redist_rules"]}
-    model = BgpRedistRule.model_validate(rules["rr-full"])
-    assert model.set_local_preference == 200
-    assert model.set_as_path_limit == 10
-    assert model.set_community == ["65000:100", "no-export"]
-    assert model.set_extended_community == ["0x0002fde800000001"]
+
+    full = BgpRedistRule.model_validate(rules["rr-full"])
+    assert full.set_origin == "igp"
+    assert full.set_med == 100
+    assert full.metric == 5
+    assert full.set_local_preference == 200
+    assert full.set_as_path_limit == 10
+    assert full.set_community == ["65000:100", "no-export"]
+    assert full.set_extended_community == ["0x0002fde800000001"]
+
+    # #179: sample config's rr-static (no <set-med>) validates cleanly
+    static = BgpRedistRule.model_validate(rules["rr-static"])
+    assert static.set_origin == "igp"
+    assert static.set_med is None
+    assert static.metric == 5
+
+    # #179: minimal rule (no <set-origin>/<set-med>) and bare rule validate cleanly
+    minimal_rules = _bgp_redist_rules_inline(
+        "<entry name='rr-minimal'>"
+        "<address-family-identifier>ipv4</address-family-identifier>"
+        "<route-table>unicast</route-table>"
+        "<metric>5</metric>"
+        "</entry>"
+        "<entry name='rr-bare'/>"
+    )
+    minimal = BgpRedistRule.model_validate(minimal_rules[0])
+    assert minimal.set_origin is None
+    assert minimal.set_med is None
+    assert minimal.metric == 5
+
+    bare = BgpRedistRule.model_validate(minimal_rules[1])
+    assert bare.set_origin is None
+    assert bare.set_med is None
+    assert bare.metric is None
