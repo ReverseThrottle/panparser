@@ -11,6 +11,7 @@ import pytest
 
 from export.objects import (
     APPLICATION_CHARACTERISTIC_FIELDS,
+    APPLICATION_FILTER_CHARACTERISTIC_MAP,
     export_custom_applications,
 )
 from export.writer import build_export
@@ -105,6 +106,17 @@ class TestExportCustomApplications:
     def test_explicit_characteristic_table_covers_all_nine_scm_fields(self):
         assert set(APPLICATION_CHARACTERISTIC_FIELDS.values()) == ALL_CHARACTERISTIC_FIELDS
 
+    def test_characteristic_table_matches_filter_aliases_for_shared_fields(self):
+        shared_filter_tokens = {
+            token: field
+            for token, field in APPLICATION_FILTER_CHARACTERISTIC_MAP.items()
+            if field != "is_saas"
+        }
+        for token, field in shared_filter_tokens.items():
+            assert APPLICATION_CHARACTERISTIC_FIELDS.get(token) == field
+        assert "is-saas" not in APPLICATION_CHARACTERISTIC_FIELDS
+        assert APPLICATION_CHARACTERISTIC_FIELDS["no-certifications"] == "no_certifications"
+
     def test_single_characteristic(self):
         root = vsys_root("""
         <application>
@@ -196,6 +208,99 @@ class TestExportCustomApplications:
         assert app["evasive"] is True
         assert "evades" not in app
         assert warns == []
+
+    def test_panos_characteristic_aliases(self):
+        root = vsys_root("""
+        <application>
+          <entry name="app-appid-aliases">
+            <characteristic>
+              <member>evasive-behavior</member>
+              <member>pervasive-use</member>
+              <member>consume-big-bandwidth</member>
+              <member>able-to-transfer-file</member>
+              <member>has-known-vulnerability</member>
+              <member>tunnel-other-application</member>
+            </characteristic>
+          </entry>
+          <entry name="app-short-aliases">
+            <characteristic>
+              <member>evades</member>
+              <member>excessive-bandwidth</member>
+              <member>tunnels-other-applications</member>
+            </characteristic>
+          </entry>
+          <entry name="app-mixed-case">
+            <characteristic>
+              <member>Evasive-Behavior</member>
+              <member>Consume-Big-Bandwidth</member>
+            </characteristic>
+          </entry>
+        </application>""")
+        warns: list[dict] = []
+        by_name = {
+            a["name"]: a
+            for a in export_custom_applications(root, warnings=warns)
+        }
+        assert by_name["app-appid-aliases"] == {
+            "name": "app-appid-aliases",
+            "category": "business-systems",
+            "subcategory": "other",
+            "technology": "client-server",
+            "risk": 1,
+            "evasive": True,
+            "pervasive": True,
+            "excessive_bandwidth_use": True,
+            "transfers_files": True,
+            "has_known_vulnerabilities": True,
+            "tunnels_other_apps": True,
+        }
+        assert by_name["app-short-aliases"] == {
+            "name": "app-short-aliases",
+            "category": "business-systems",
+            "subcategory": "other",
+            "technology": "client-server",
+            "risk": 1,
+            "evasive": True,
+            "excessive_bandwidth_use": True,
+            "tunnels_other_apps": True,
+        }
+        assert by_name["app-mixed-case"] == {
+            "name": "app-mixed-case",
+            "category": "business-systems",
+            "subcategory": "other",
+            "technology": "client-server",
+            "risk": 1,
+            "evasive": True,
+            "excessive_bandwidth_use": True,
+        }
+        assert warns == []
+
+    def test_filter_only_is_saas_warns_and_is_omitted(self):
+        """ApplicationCreateModel has no is_saas field; must warn and omit."""
+        root = vsys_root("""
+        <application>
+          <entry name="app-saas">
+            <characteristic>
+              <member>is-saas</member>
+              <member>no-certifications</member>
+            </characteristic>
+          </entry>
+        </application>""")
+        warns: list[dict] = []
+        apps = export_custom_applications(root, warnings=warns)
+        assert apps == [{
+            "name": "app-saas",
+            "category": "business-systems",
+            "subcategory": "other",
+            "technology": "client-server",
+            "risk": 1,
+            "no_certifications": True,
+        }]
+        assert "is_saas" not in apps[0]
+        assert len(warns) == 1
+        assert warns[0]["object_path"] == "objects/custom_applications/app-saas"
+        assert "app-saas" in warns[0]["message"]
+        assert "is-saas" in warns[0]["message"]
 
     def test_no_characteristic_or_empty_emits_no_boolean_keys(self):
         root = vsys_root("""
@@ -321,6 +426,10 @@ class TestExportCustomApplications:
         pytest.importorskip("scm")
         from scm.models.objects.application import ApplicationCreateModel
 
+        assert set(APPLICATION_CHARACTERISTIC_FIELDS.values()) <= set(
+            ApplicationCreateModel.model_fields
+        )
+
         vsys = vsys_root("""
         <application>
           <entry name="app-bare"/>
@@ -345,6 +454,11 @@ class TestExportCustomApplications:
           <entry name="app-variant-and-unknown">
             <characteristic>
               <member>evades</member>
+              <member>consume-big-bandwidth</member>
+              <member>able-to-transfer-file</member>
+              <member>has-known-vulnerability</member>
+              <member>tunnel-other-application</member>
+              <member>pervasive-use</member>
               <member>not-a-real-characteristic</member>
             </characteristic>
           </entry>

@@ -3097,12 +3097,12 @@ def export_dos_protection_rules(vsys_root) -> list[dict]:
 
 # ── Chunk 3: Applications, Schedules, EDLs, Server Profiles, Auth Profiles ───
 
-# Explicit PAN-OS <characteristic><member> -> SCM Application / ApplicationFilter
-# boolean field mapping (pan-scm-sdk==0.14.0 ApplicationCreateModel).
-# Includes the 'evades' spelling variant used in PAN-OS filter vocabulary.
-APPLICATION_CHARACTERISTIC_FIELDS: dict[str, str] = {
+# Shared PAN-OS <characteristic><member> tokens -> SCM boolean fields common
+# to both ApplicationCreateModel and ApplicationFiltersCreateModel
+# (pan-scm-sdk==0.14.0), including PAN-OS / App-ID vocabulary aliases.
+_COMMON_APPLICATION_CHARACTERISTIC_MAP: dict[str, str] = {
+    # Canonical PAN-OS / SCM kebab-case names
     "evasive": "evasive",
-    "evades": "evasive",
     "pervasive": "pervasive",
     "excessive-bandwidth-use": "excessive_bandwidth_use",
     "used-by-malware": "used_by_malware",
@@ -3110,6 +3110,22 @@ APPLICATION_CHARACTERISTIC_FIELDS: dict[str, str] = {
     "has-known-vulnerabilities": "has_known_vulnerabilities",
     "tunnels-other-apps": "tunnels_other_apps",
     "prone-to-misuse": "prone_to_misuse",
+    # PAN-OS alternate / App-ID characteristic vocabulary aliases
+    "evades": "evasive",
+    "evasive-behavior": "evasive",
+    "pervasive-use": "pervasive",
+    "excessive-bandwidth": "excessive_bandwidth_use",
+    "consume-big-bandwidth": "excessive_bandwidth_use",
+    "able-to-transfer-file": "transfers_files",
+    "has-known-vulnerability": "has_known_vulnerabilities",
+    "tunnel-other-application": "tunnels_other_apps",
+    "tunnels-other-applications": "tunnels_other_apps",
+}
+
+# Explicit PAN-OS <application>/<characteristic>/<member> -> SCM
+# ApplicationCreateModel (pan-scm-sdk==0.14.0) boolean field mapping.
+APPLICATION_CHARACTERISTIC_FIELDS: dict[str, str] = {
+    **_COMMON_APPLICATION_CHARACTERISTIC_MAP,
     "no-certifications": "no_certifications",
 }
 
@@ -3130,7 +3146,7 @@ def _extract_application_characteristics(
         token = raw.strip()
         if not token:
             continue
-        scm_field = APPLICATION_CHARACTERISTIC_FIELDS.get(token)
+        scm_field = APPLICATION_CHARACTERISTIC_FIELDS.get(token.lower())
         if scm_field is not None:
             fields[scm_field] = True
         elif token not in seen_unknown:
@@ -3203,26 +3219,8 @@ def export_custom_applications(
 # PAN-OS <application-filter>/<characteristic>/<member> tokens -> SCM
 # ApplicationFiltersCreateModel (pan-scm-sdk==0.14.0) boolean field names.
 APPLICATION_FILTER_CHARACTERISTIC_MAP: dict[str, str] = {
-    # Canonical PAN-OS / SCM kebab-case names (1:1 with ApplicationFiltersCreateModel)
-    "evasive": "evasive",
-    "pervasive": "pervasive",
-    "excessive-bandwidth-use": "excessive_bandwidth_use",
-    "used-by-malware": "used_by_malware",
-    "transfers-files": "transfers_files",
-    "has-known-vulnerabilities": "has_known_vulnerabilities",
-    "tunnels-other-apps": "tunnels_other_apps",
-    "prone-to-misuse": "prone_to_misuse",
+    **_COMMON_APPLICATION_CHARACTERISTIC_MAP,
     "is-saas": "is_saas",
-    # PAN-OS alternate / App-ID characteristic vocabulary aliases
-    "evades": "evasive",
-    "evasive-behavior": "evasive",
-    "pervasive-use": "pervasive",
-    "excessive-bandwidth": "excessive_bandwidth_use",
-    "consume-big-bandwidth": "excessive_bandwidth_use",
-    "able-to-transfer-file": "transfers_files",
-    "has-known-vulnerability": "has_known_vulnerabilities",
-    "tunnel-other-application": "tunnels_other_apps",
-    "tunnels-other-applications": "tunnels_other_apps",
 }
 
 
