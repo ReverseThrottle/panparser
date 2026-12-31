@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from xml.etree.ElementTree import Element
 
@@ -1147,6 +1148,34 @@ def build_export(
     return data
 
 
+_NAMED_CONTROL_ESCAPES = {
+    "\t": r"\t",
+    "\n": r"\n",
+    "\r": r"\r",
+}
+_UNSAFE_TERMINAL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def _sanitize_terminal_text(value: object) -> str:
+    """Escape control, format, and Unicode separator chars before terminal output."""
+    text = str(value)
+    out: list[str] = []
+    for ch in text:
+        if ch in _NAMED_CONTROL_ESCAPES:
+            out.append(_NAMED_CONTROL_ESCAPES[ch])
+        elif unicodedata.category(ch) in _UNSAFE_TERMINAL_CATEGORIES:
+            code = ord(ch)
+            if code < 0x100:
+                out.append(f"\\x{code:02x}")
+            elif code < 0x10000:
+                out.append(f"\\u{code:04x}")
+            else:
+                out.append(f"\\U{code:08x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
     """Write the export dict as indented JSON to output_path with 0o600 permissions."""
     flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
@@ -1173,14 +1202,19 @@ def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
     shared = data.get("shared", {})
 
     print(
-        f"Exported to {output_path}  "
-        f"[{meta.get('hostname', '?')}  PAN-OS {meta.get('sw_version', '?')}]",
+        f"Exported to {_sanitize_terminal_text(output_path)}  "
+        f"[{_sanitize_terminal_text(meta.get('hostname', '?'))}  "
+        f"PAN-OS {_sanitize_terminal_text(meta.get('sw_version', '?'))}]",
         file=sys.stderr,
     )
     if meta.get("device_group"):
+        dg_chain = " > ".join(
+            _sanitize_terminal_text(entry)
+            for entry in meta.get("device_group_chain", [])
+        )
         print(
-            f"  scope   : device group {meta['device_group']} "
-            f"(merged: {' > '.join(meta.get('device_group_chain', []))} > shared)  "
+            f"  scope   : device group {_sanitize_terminal_text(meta['device_group'])} "
+            f"(merged: {dg_chain} > shared)  "
             "OBJECTS ONLY",
             file=sys.stderr,
         )
@@ -1288,8 +1322,10 @@ def write_export(data: dict, output_path: str, *, force: bool = False) -> None:
         )
     if ha:
         print(
-            f"  ha      : group {ha.get('group_id', '?')}  mode {ha.get('mode', '?')}  "
-            f"peer {ha.get('peer_ip', '?')}  (must be reconfigured manually — no SCM push path)",
+            f"  ha      : group {_sanitize_terminal_text(ha.get('group_id', '?'))}  "
+            f"mode {_sanitize_terminal_text(ha.get('mode', '?'))}  "
+            f"peer {_sanitize_terminal_text(ha.get('peer_ip', '?'))}  "
+            "(must be reconfigured manually — no SCM push path)",
             file=sys.stderr,
         )
     if shared.get("botnet_report"):
