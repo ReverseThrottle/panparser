@@ -1779,6 +1779,11 @@ def export_nat_rules(vsys_root) -> list[dict]:
         dst_zones = get_members(rule, "to/member")
         src_addrs = get_members(rule, "source/member")
         dst_addrs = get_members(rule, "destination/member")
+        # Same read path as the viewer (parsers/nat.py, _data.py): the rule's
+        # destination-interface binding, surfaced as a Dst Interface column.
+        # SCM NatRuleBaseModel.to_interface carries it ("Destination interface
+        # of the original packet", pan-scm-sdk 0.14.0).
+        to_interface = rule.findtext("to-interface")
         service = rule.findtext("service") or "any"
         desc = rule.findtext("description") or ""
         tags = get_members(rule, "tag/member")
@@ -1794,6 +1799,8 @@ def export_nat_rules(vsys_root) -> list[dict]:
             "destination": dst_addrs or ["any"],
             "service": service,
         }
+        if to_interface:
+            d["to_interface"] = to_interface
         if disabled:
             d["disabled"] = True
         if src_translation:

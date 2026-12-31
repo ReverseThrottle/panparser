@@ -2,13 +2,15 @@
 
 Covers source translation (dynamic-ip-and-port via interface-address or
 translated-address pool, dynamic-ip, static-ip with/without bi-directional)
-and destination translation (address and/or port), plus rule defaults.
+and destination translation (address and/or port), plus rule defaults and
+the rule's <to-interface> destination-interface binding.
 """
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
 from export.objects import export_nat_rules
+from viewer_harness import sample_roots
 
 
 def _vsys(xml_str: str):
@@ -248,6 +250,57 @@ class TestExportNatRules:
         """
         out = export_nat_rules(_vsys(xml))
         assert [r["name"] for r in out] == ["legacy-nat"]
+
+    # ── <to-interface> destination-interface binding ──────────────────────
+    # The viewer reads the same element (parsers/nat.py:40, _data.py:114)
+    # and renders a Dst Interface column; the export must carry it too,
+    # matching SCM NatRuleBaseModel.to_interface (pan-scm-sdk 0.14.0).
+
+    def test_to_interface_exported(self):
+        inner = "<to-interface>ethernet1/2</to-interface>"
+        rule = export_nat_rules(_vsys(_rule(inner)))[0]
+        assert rule["to_interface"] == "ethernet1/2"
+
+    def test_to_interface_absent_key_omitted(self):
+        rule = export_nat_rules(_vsys(_rule("")))[0]
+        assert "to_interface" not in rule
+
+    def test_to_interface_empty_element_omitted(self):
+        # Present-but-empty element is not a non-empty binding: keep the
+        # exact current output shape (no key), same as the viewer's `or ""`.
+        rule = export_nat_rules(_vsys(_rule("<to-interface/>")))[0]
+        assert "to_interface" not in rule
+
+    def test_to_interface_kept_with_translations(self):
+        inner = """
+        <to-interface>ethernet1/2</to-interface>
+        <source-translation>
+          <dynamic-ip-and-port>
+            <interface-address><interface>ethernet1/2</interface></interface-address>
+          </dynamic-ip-and-port>
+        </source-translation>
+        """
+        rule = export_nat_rules(_vsys(_rule(inner)))[0]
+        assert rule["to_interface"] == "ethernet1/2"
+        assert rule["source_translation"] == {
+            "dynamic_ip_and_port": {"interface_address": {"interface": "ethernet1/2"}},
+        }
+
+    def test_sample_config_to_interface_regression(self):
+        """Repo sample config: nat-dipp-iface carries <to-interface>.
+
+        Regression for the silently dropped binding — the viewer row for
+        nat-dipp-iface shows ethernet1/2 (tests/test_data_getters.py:170)
+        while the export dict used to have no to_interface key.
+        """
+        vsys, _shared, _network = sample_roots()
+        rules = {r["name"]: r for r in export_nat_rules(vsys)}
+        assert rules["nat-dipp-iface"]["to_interface"] == "ethernet1/2"
+        # Only nat-dipp-iface has the element; the other six keep their
+        # exact current shape.
+        for name, rule in rules.items():
+            if name != "nat-dipp-iface":
+                assert "to_interface" not in rule, name
 
 
 # ── build_export integration: UTURN_OWL_Allin1 shape ─────────────────────────
