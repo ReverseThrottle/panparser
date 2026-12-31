@@ -727,3 +727,33 @@ def test_deeply_nested_device_group_cli_export(monkeypatch, tmp_path):
     data = _export(monkeypatch, tmp_path, path, "--device-group", "Deep")
     assert _names(data["objects"]["addresses"]) == ["ok-addr"]
     assert data["meta"]["device_group_chain"] == ["Deep"]
+
+
+def test_deeply_nested_rulebase_entry_clones_without_recursion_error():
+    depth = 5000
+    deep_inner = _deep_container_xml(depth, "<leaf>ok</leaf>")
+    xml = (
+        "<config version='11.0.0'>"
+        "<devices><entry name='localhost.localdomain'><device-group>"
+        "<entry name='Deep'>"
+        "<pre-rulebase><security><rules>"
+        "<entry name='deep-rule'>"
+        f"{deep_inner}"
+        "<action>allow</action>"
+        "</entry>"
+        "</rules></security></pre-rulebase>"
+        "</entry>"
+        "</device-group></entry></devices>"
+        "</config>"
+    )
+    root = ET.fromstring(xml)
+    scope = resolve_device_group(root, "Deep", None)
+
+    rule = scope.root.find("pre-rulebase/security/rules/entry")
+    assert rule is not None and rule.get("name") == "deep-rule"
+    assert rule.findtext("action") == "allow"
+    bottom = _walk_depth(rule, "lvl", depth)
+    assert bottom is not None and bottom.findtext("leaf") == "ok"
+
+    src_ids = {id(e) for e in root.iter()}
+    assert not any(id(e) in src_ids for e in scope.root.iter())

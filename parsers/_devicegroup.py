@@ -157,7 +157,7 @@ def _merge_rulebases(
                     continue
                 for entry in rules_el.findall("entry"):
                     if winner.get(entry.get("name", "")) == scope_name:
-                        entries.append(copy.deepcopy(entry))
+                        entries.append(_clone_element(entry))
 
             if entries:
                 if rb_el is None:
