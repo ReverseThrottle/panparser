@@ -140,3 +140,125 @@ class TestExportIpsecTunnels:
         """)
         out = export_ipsec_tunnels(_net(xml))
         assert [t["name"] for t in out] == ["tun-z", "tun-a"]
+
+    def test_anti_replay_yes(self):
+        xml = _tunnels("""
+        <entry name="tun-ar-yes">
+          <tunnel-interface>tunnel.5</tunnel-interface>
+          <anti-replay>yes</anti-replay>
+        </entry>
+        """)
+        out = export_ipsec_tunnels(_net(xml))
+        assert out[0]["anti_replay"] is True
+        assert "copy_tos" not in out[0]
+
+    def test_anti_replay_no(self):
+        xml = _tunnels("""
+        <entry name="tun-ar-no">
+          <tunnel-interface>tunnel.11</tunnel-interface>
+          <anti-replay>no</anti-replay>
+        </entry>
+        """)
+        out = export_ipsec_tunnels(_net(xml))
+        assert out[0]["anti_replay"] is False
+        assert "copy_tos" not in out[0]
+
+    def test_copy_tos_no(self):
+        xml = _tunnels("""
+        <entry name="tun-tos-no">
+          <tunnel-interface>tunnel.20</tunnel-interface>
+          <copy-tos>no</copy-tos>
+        </entry>
+        """)
+        out = export_ipsec_tunnels(_net(xml))
+        assert out[0]["copy_tos"] is False
+        assert "anti_replay" not in out[0]
+
+    def test_copy_tos_yes(self):
+        xml = _tunnels("""
+        <entry name="tun-tos-yes">
+          <tunnel-interface>tunnel.21</tunnel-interface>
+          <copy-tos>yes</copy-tos>
+        </entry>
+        """)
+        out = export_ipsec_tunnels(_net(xml))
+        assert out[0]["copy_tos"] is True
+        assert "anti_replay" not in out[0]
+
+    def test_anti_replay_and_copy_tos_absent(self):
+        xml = _tunnels("""
+        <entry name="tun-defaults">
+          <tunnel-interface>tunnel.1</tunnel-interface>
+          <auto-key>
+            <ike-gateway><entry name="gw-1"/></ike-gateway>
+            <ipsec-crypto-profile>default</ipsec-crypto-profile>
+          </auto-key>
+        </entry>
+        """)
+        out = export_ipsec_tunnels(_net(xml))
+        assert "anti_replay" not in out[0]
+        assert "copy_tos" not in out[0]
+
+    def test_anti_replay_and_copy_tos_both_present(self):
+        xml = _tunnels("""
+        <entry name="TOK-VPN">
+          <tunnel-interface>tunnel.20</tunnel-interface>
+          <anti-replay>yes</anti-replay>
+          <copy-tos>no</copy-tos>
+          <auto-key>
+            <ike-gateway><entry name="TOK-IKE-GW"/></ike-gateway>
+            <ipsec-crypto-profile>default</ipsec-crypto-profile>
+          </auto-key>
+        </entry>
+        """)
+        out = export_ipsec_tunnels(_net(xml))
+        assert out[0]["anti_replay"] is True
+        assert out[0]["copy_tos"] is False
+
+    def test_contract_with_scm_sdk(self):
+        import pytest
+
+        pytest.importorskip("scm")
+        from scm.models.network.ipsec_tunnel import IPsecTunnelCreateModel
+
+        xml = _tunnels("""
+        <entry name="TOK-VPN">
+          <tunnel-interface>tunnel.20</tunnel-interface>
+          <anti-replay>yes</anti-replay>
+          <copy-tos>no</copy-tos>
+          <auto-key>
+            <ike-gateway><entry name="TOK-IKE-GW"/></ike-gateway>
+            <ipsec-crypto-profile>default</ipsec-crypto-profile>
+          </auto-key>
+        </entry>
+        <entry name="tun-ar-off-tos-on">
+          <tunnel-interface>tunnel.21</tunnel-interface>
+          <anti-replay>no</anti-replay>
+          <copy-tos>yes</copy-tos>
+          <auto-key>
+            <ike-gateway><entry name="gw-2"/></ike-gateway>
+            <ipsec-crypto-profile>default</ipsec-crypto-profile>
+          </auto-key>
+        </entry>
+        <entry name="tun-defaults">
+          <tunnel-interface>tunnel.22</tunnel-interface>
+          <auto-key>
+            <ike-gateway><entry name="gw-3"/></ike-gateway>
+            <ipsec-crypto-profile>default</ipsec-crypto-profile>
+          </auto-key>
+        </entry>
+        """)
+        exported = export_ipsec_tunnels(_net(xml))
+        models = {}
+        for t in exported:
+            # pan-scm-sdk 0.14.0 IPsecTunnelCreateModel (extra="forbid") omits
+            # tunnel_interface; pan_migration reshapes it and sends raw POST.
+            payload = {k: v for k, v in t.items() if k != "tunnel_interface"}
+            models[t["name"]] = IPsecTunnelCreateModel(folder="vsys1", **payload)
+
+        assert models["TOK-VPN"].anti_replay is True
+        assert models["TOK-VPN"].copy_tos is False
+        assert models["tun-ar-off-tos-on"].anti_replay is False
+        assert models["tun-ar-off-tos-on"].copy_tos is True
+        assert models["tun-defaults"].anti_replay is None
+        assert models["tun-defaults"].copy_tos is False

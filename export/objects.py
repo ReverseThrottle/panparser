@@ -775,6 +775,13 @@ def export_ipsec_tunnels(network_root: Element | None) -> list[dict]:
         if tunnel_iface:
             d["tunnel_interface"] = tunnel_iface
 
+        for scm_key, xml_tag in (("anti_replay", "anti-replay"), ("copy_tos", "copy-tos")):
+            raw = entry.findtext(xml_tag)
+            if raw is not None:
+                val = raw.strip().lower()
+                if val in ("yes", "no"):
+                    d[scm_key] = val == "yes"
+
         ak = entry.find("auto-key")
         if ak is not None:
             auto_key: dict = {}
